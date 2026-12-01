@@ -1,0 +1,54 @@
+# FFE-2383: once a day, compare this repo and the official MCP Registry with the live
+# flayr MCP server. On drift, open an issue labelled `listing-drift` (or comment on the
+# open one), so a stale tools.json or registry entry never sits unnoticed for a month again.
+name: Listing drift check
+
+on:
+  schedule:
+    - cron: '17 13 * * *' # daily, 13:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: drift-check
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Compare repo and registry with the live server
+        id: check
+        run: |
+          set +e
+          node scripts/sync-from-live.mjs --check --report drift-report.md 2> drift-error.txt
+          code=$?
+          if [ "$code" -ne 0 ] && [ ! -s drift-report.md ]; then
+            { echo "The drift check could not run (exit $code):"; echo; echo '```'; tail -20 drift-error.txt; echo '```'; } > drift-report.md
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: File or update the drift issue
+        if: steps.check.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create listing-drift --color D93F0B --description "Listings differ from the live MCP server" 2>/dev/null || true
+          printf '\n[Drift check run](%s)\n' "$RUN_URL" >> drift-report.md
+          open=$(gh issue list --label listing-drift --state open --json number --jq '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file drift-report.md
+          else
+            gh issue create --title "Listing drift: repo or MCP Registry differs from the live flayr MCP server" \
+              --label listing-drift --body-file drift-report.md
+          fi
