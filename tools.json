@@ -1,458 +1,1673 @@
 [
   {
-    "name": "whoami",
+    "name": "account_get",
     "title": "Check this connection",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "Returns who this connection (an OAuth sign-in or an API key) belongs to: userId, the account's current plan tier, and brandId/brandName when the connection is bound to one brand (null = account-wide). Call this first to learn what the connection can reach."
+    "description": "[read-only] Returns who this connection (an OAuth sign-in or an API key) belongs to: userId, the account's current plan tier, and brandId/brandName when the connection is bound to one brand (null = account-wide). Call this first to learn what the connection can reach. Was whoami (still callable for one release).\n(Wraps GET /api/v2/ping.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_brands",
+    "name": "brands_list",
     "title": "List brands",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "Lists the brands this connection can file content into and publish through. Use an `id` as `brandId` on create_content, publish, queues and analytics tools; \"personal\" means the account owner's personal accounts. A connection bound to one brand sees only that brand (and personal is null)."
+    "description": "[read-only] Lists the brands this connection can file content into and publish through. Use an `id` as `brandId` on content_create, publish, queues and analytics tools; \"personal\" means the account owner's personal accounts. A connection bound to one brand sees only that brand (and personal is null). Each brand has its `website` and a `setup` checklist (hasBrandKey, hasWebsite, hasCtaGoal, adsConnected): set a missing website with brands_profile_update; add a brand with brands_create (account-wide connections only); a brand API key is created by the owner in Settings, never by an agent. Was list_brands (still callable for one release).\n(Wraps GET /api/v2/brands.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Integer, e.g. 20. Items per page (1-50, default 20)."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque string, e.g. \"eyJvIjoyMH0\". The `nextCursor` of the previous page. Omit for the first page."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "String array, e.g. [\"id\", \"title\"]. Top-level item fields to return instead of the summary. Default: a summary of each item's plain fields. For one item in full, use the matching get_ tool."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_connected_accounts",
+    "name": "brands_create",
+    "title": "Create a brand",
+    "readOnly": false,
+    "destructive": false,
+    "description": "[writes flayr data · `write` scope] Creates a new brand in the account owner's organization, the same as \"New brand\" in the dashboard. Send `name` and optionally `website`, like `{ name: \"Dragon Shop\", website: \"https://shop.example.com\" }`. Only an ACCOUNT-WIDE connection with the write scope can do this; a connection bound to one brand gets 403. The plan's brand limit applies: at the limit the call is a 402 and nothing is created (relay the message). Optional `profile`, `voice`, `colors` and `fonts` (the brands_profile_update shapes) and `logoStorageId` (an image from content_media_upload) are saved in the same call. Full description and schema: describe_tool {\"name\":\"brands_create\"}.\n(Wraps POST /api/v2/brands.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "e.g. \"Summer launch\". The brand name. Must not match another active brand in the organization."
+        },
+        "website": {
+          "type": "string",
+          "description": "e.g. \"https://example.com\". The brand's website. Shortcut for profile.website."
+        },
+        "orgId": {
+          "type": "string",
+          "description": "e.g. \"orgId_123\". The organization to create in."
+        },
+        "logoStorageId": {
+          "type": "string",
+          "description": "e.g. \"logoStorageId_123\". A storageId from POST /api/v2/media/upload-url (an image). It becomes the brand's primary logo."
+        },
+        "profile": {
+          "type": "object",
+          "description": "e.g. {\"companyName\":\"Example Studio\"}. Only the fields sent are changed. Unknown fields are included in the 400 invalid_body fields array. Fields: companyName, tagline, mission, industry, website, competitors, …."
+        },
+        "voice": {
+          "type": "object",
+          "description": "e.g. {\"name\":\"Summer launch\"}. The brand default voice. Created (as the default) when the brand has none. Fields: name, tone, style, targetAudience, keywords, avoidWords, …."
+        },
+        "colors": {
+          "type": "object",
+          "description": "e.g. {\"primary\":\"#112233\"}. Fields: primary, secondary, palette."
+        },
+        "fonts": {
+          "type": "object",
+          "description": "e.g. {\"heading\":\"Inter\"}. Font family names. A role left out keeps its stored font. At least one is required. Fields: heading, body."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "brands_profile_get",
+    "title": "Get a brand profile",
+    "readOnly": true,
+    "destructive": false,
+    "description": "[read-only] A brand's profile (website, companyName, tagline, industry, audience, values, pillars, hashtag sets), its default voice, colors and fonts. `brandId` comes from brands_list; a brand-bound connection may omit it. Was brand_profile_get (still callable for one release).\n(Wraps GET /api/v2/brand/intelligence.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\". A brand id from GET /api/v2/brands. A brand-bound key is pinned to its own brand (may be omitted; another brand → 403); an account-wide key must name one."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "publish_accounts_list",
     "title": "List connected social accounts",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "The social accounts a brand can post to — the same set publish would use for that `brandId`: platform, handle, display name, health (healthy, needs_reauth, disconnected) and whether flayr can post there right now (`postable`; Reddit is paused because Reddit closed its API to third-party apps). Call this before publish to pick platforms, and tell the user to reconnect any account that is not healthy at flayr.social/connect."
+    "description": "[read-only] The social accounts a brand can post to — the same set publish would use for that `brandId`: platform, handle, display name, health (healthy, needs_reauth, disconnected), whether it is the brand's default for its platform (`isDefault`) and whether flayr can post there right now (`postable`; Reddit is paused because Reddit closed its API to third-party apps). Call this before publish to pick platforms; for an account that is not healthy, account_reconnect returns the link the user opens to reconnect it. Was list_connected_accounts (still callable for one release).\n(Wraps GET /api/v2/accounts.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\". An id from GET /api/v2/brands, or \"personal\". Omitted → the key's bound brand, else the owner's personal accounts."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Integer, e.g. 20. Items per page (1-50, default 20)."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque string, e.g. \"eyJvIjoyMH0\". The `nextCursor` of the previous page. Omit for the first page."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "String array, e.g. [\"id\", \"title\"]. Top-level item fields to return instead of the summary. Default: a summary of each item's plain fields. For one item in full, use the matching get_ tool."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_youtube_playlists",
-    "title": "List YouTube playlists",
-    "kind": "read",
+    "name": "account_trial_get",
+    "title": "Get the account trial",
     "readOnly": true,
     "destructive": false,
-    "description": "Playlists of the YouTube channel(s) a brand publishes to. Use a playlist id as `youtube.playlistId` on create_content or publish."
+    "description": "[read-only] The connected account's trial: which one it is on (`current.label`, e.g. the 14-day posting trial, a plan trial or a comped plan), the day and days left, the end date, what it falls back to (`current.fallsBackTo`) and what happens at the end (`current.after`). `posts.heldCount` / `heldPosts`: booked posts held after a trial ended; they are never deleted and post again once the plan includes posting, with no re-booking. `terms` are the configured trial terms.\n(Wraps GET /api/v2/account/trial.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_pinterest_boards",
-    "title": "List Pinterest boards",
-    "kind": "read",
+    "name": "account_permissions_get",
+    "title": "Get what this connection may do",
     "readOnly": true,
     "destructive": false,
-    "description": "Boards of the Pinterest account(s) a brand publishes to. Use a board id as `pinterest.boardId` on publish. A board is required; the one you pick is remembered as the brand's default for next time, and a publish that uses the default says so (defaultBoardApplied)."
+    "description": "[read-only] What this connection may do: its scopes and kind (key, child key or OAuth), the brand it is bound to, whether it may decide approvals (`approvals.mayDecide`, `mayDecideMoney`), which spend scopes it holds (they need a ceiling: ads_caps_get), and per area (`areas[].area`) how many tools it lists and may call. It reports; it never grants.\n(Wraps GET /api/v2/account/permissions.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
   },
   {
-    "name": "upload_media",
+    "name": "content_media_upload",
     "title": "Get a media upload URL",
-    "kind": "write",
     "readOnly": false,
     "destructive": false,
-    "description": "Step 1 of attaching a LOCAL file (video or image) to a draft. Returns a single-use, short-lived `uploadUrl`. Step 2: POST the raw file bytes to it with the file's Content-Type, e.g. `curl -X POST -H \"Content-Type: video/mp4\" --data-binary @clip.mp4 \"<uploadUrl>\"` — the JSON response has a `storageId`. Step 3: pass it as `videoStorageId` or `imageStorageId` on create_content or update_content. For media already on the web, skip this and pass `videoUrl` / `imageUrl` instead. Returns 413 when the account's storage is full."
+    "description": "[writes flayr data · `write` scope] Step 1 of attaching a LOCAL file (video, image or audio) to a draft. Returns a single-use, short-lived `uploadUrl`. Step 2: POST the raw file bytes to it with the file's Content-Type, e.g. `curl -X POST -H \"Content-Type: video/mp4\" --data-binary @clip.mp4 \"<uploadUrl>\"` — the JSON response has a `storageId`. Step 3: pass it as `videoStorageId` or `imageStorageId`, or collect 2-20 ids into `imageStorageIds` for a carousel on content_create or content_update. content_media_get returns the public URL without a draft. For music-library audio, pass storageId to video_music_track_create instead. For media already on the web, skip this and pass `videoUrl` / `imageUrl` instead. Returns 413 when the account's storage is full. Was upload_media (still callable for one release).\n(Wraps POST /api/v2/media/upload-url.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_content",
-    "title": "List content",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "Lists content items (drafts), newest first. Each carries `postState` (\"posted\" / \"scheduled\" / null) and `posts[]` (up to 5): where it went out, per platform, with status, live URL and failure reason."
-  },
-  {
-    "name": "get_content",
-    "title": "Get a content item and its post status",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "One content item plus its live posting status: `postState` and `posts[]` (up to 20, newest first) with each post's status (scheduled · publishing · published · partial · failed · review_held · held), scheduledAt, and per-platform status, live URL and error. The item's own `status` stays \"draft\" after publishing — read `posts` to know whether it is live. Use this to confirm a publish landed."
-  },
-  {
-    "name": "create_content",
+    "name": "content_create",
     "title": "Create a draft",
-    "kind": "write",
     "readOnly": false,
     "destructive": false,
-    "description": "Creates a DRAFT content item. Nothing is posted. Give `text` plus optional media (`videoUrl` / `imageUrl`, or `videoStorageId` / `imageStorageId` from upload_media), target `platforms`, `brandId` (from list_brands; omitted → the brand last active in the dashboard), per-platform captions (`platformText`), creator `credits`, `labels` and YouTube options. Returns the new `id` — pass it as `contentId` to publish or add_queue_items."
+    "description": "[writes flayr data · `write` scope] `altText` is a string for one image or one string per carousel slide in images / imageStorageIds order. Creates a DRAFT content item. Nothing is posted. More optional arguments, not listed: instanceLabels, youtube. Full description and schema: describe_tool {\"name\":\"content_create\"}.\n(Wraps POST /api/v2/content.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "altText": {
+          "description": "Format: JSON; e.g. \"Example\". Several shapes; describe_tool shows them."
+        },
+        "text": {
+          "type": "string",
+          "description": "e.g. \"Discover our new collection.\". Text content."
+        },
+        "copyFromContentId": {
+          "type": "string",
+          "description": "e.g. \"copyFromContentId_123\"."
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"instagram\"]. Target social platform identifiers."
+        },
+        "contentType": {
+          "type": "string",
+          "description": "e.g. \"image\". Content or post type."
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "e.g. \"https://example.com/image.jpg\"."
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "e.g. \"https://example.com/video.mp4\"."
+        },
+        "imageStorageId": {
+          "type": "string",
+          "description": "e.g. \"imageStorageId_123\"."
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"https://example.com\",\"https://example.com\"]."
+        },
+        "imageStorageIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\",\"Example\"]."
+        },
+        "videoStorageId": {
+          "type": "string",
+          "description": "e.g. \"videoStorageId_123\"."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\"."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "description": "e.g. \"Example\". Human-readable source label."
+        },
+        "referralFooter": {
+          "type": "boolean",
+          "description": "e.g. false."
+        },
+        "credits": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "e.g. [{\"kind\":\"model\",\"url\":\"https://example.com/post\"}]. Each item: kind, url, author, title, site."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"campaign:summer\"]."
+        },
+        "platformText": {
+          "type": "object",
+          "description": "e.g. {}."
+        },
+        "library": {
+          "type": "object",
+          "description": "e.g. {\"title\":\"Summer collection\"}. Fields: title, description."
+        }
+      }
+    }
   },
   {
-    "name": "update_content",
+    "name": "content_update",
     "title": "Edit a draft",
-    "kind": "write",
     "readOnly": false,
     "destructive": false,
-    "description": "Edits a draft in place; only the fields you pass change. Any media field replaces the draft's media as a set (keeps the id, so queue items still point at it). Refused (409) for archived or already-published items, and a media swap is refused once a queue booked it. `labels`, `opus` and `videoWatermarked` may be changed on published items too. A video draft's custom thumbnail/cover: `thumbnailStorageId` (an image from upload_media) or `thumbnailUrl`, or `thumbnailFrameOffsetMs` for a frame of the video; `thumbnailUrl: null` clears it. It is sent to YouTube (long-form), Facebook, LinkedIn, Instagram Reels, TikTok and Pinterest at publish."
+    "description": "[writes flayr data · `write` scope] Edits a draft in place; only the fields you pass change. Any media field replaces the draft's media as a set; the id stays. Refused (409) for archived or already-published items, and a media swap is refused once a queue booked it. `labels`, `opus`, `videoWatermarked`, `library`, `aiGenerated` and `youtubeAbTestResult` may be changed on published items too. Carousel: one of `imageStorageIds` (uploads), `images` (URLs) or `imageContentIds` (Library ids), 2-20 each, with no other media field. `library: { title, description }` is the Library name and description. More optional arguments, not listed: credits, youtube, platforms, thumbnailFrameOffsetMs, thumbnailUrl, altText, text, videoUrl, imageUrl, thumbnailStorageId, videoStorageId, imageStorageId. Full description and schema: describe_tool {\"name\":\"content_update\"}.\n(Wraps PATCH /api/v2/content/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\"."
+        },
+        "title": {
+          "type": "string",
+          "description": "e.g. \"Summer collection\"."
+        },
+        "platformText": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "e.g. {}."
+        },
+        "labels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"campaign:summer\"]."
+        },
+        "opus": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "e.g. {\"clipId\":\"clipId_123\"}. Fields: projectId, clipId."
+        },
+        "library": {
+          "type": "object",
+          "description": "e.g. {\"title\":\"Summer collection\"}. Fields: title, description."
+        },
+        "aiGenerated": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "e.g. false."
+        },
+        "youtubeAbTestResult": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "e.g. {\"outcome\":\"winner\"}. Fields: outcome, winner."
+        },
+        "requiresOwnerApproval": {
+          "type": "boolean",
+          "description": "e.g. false."
+        },
+        "videoWatermarked": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "e.g. {\"version\":1}. Fields: version, at."
+        },
+        "imageContentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\",\"Example\"]."
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"https://example.com\",\"https://example.com\"]."
+        },
+        "imageStorageIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\",\"Example\"]."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
   },
   {
-    "name": "delete_content",
+    "name": "content_archive",
+    "title": "Archive a draft",
+    "readOnly": false,
+    "destructive": false,
+    "description": "[writes flayr data · `write` scope] Soft-archives an uncommitted draft or failed generation. Keeps its content and media; Restore is available in the Library Archive view. Repeating the call is safe. Refused (409) for ready, staged, scheduled or published content, or any posting queue, post or approval history. Needs write scope and the same owner/admin authority as Library archive. A brand-bound connection only reaches its own brand. Was archive_content (still callable for one release).\n(Wraps POST /api/v2/content/{id}/archive.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". Content id from GET /api/v2/content."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "content_delete",
     "title": "Delete a content item",
-    "kind": "destructive",
     "readOnly": false,
     "destructive": true,
-    "description": "DESTRUCTIVE: permanently deletes a content item from the library. Posts already live on a platform are not removed. Needs the `write` scope. Ask the user before calling."
+    "description": "[DESTRUCTIVE] DESTRUCTIVE: permanently deletes a content item from the library. Posts already live on a platform are not removed. Needs the `write` scope. Ask the user before calling. Was delete_content (still callable for one release).\n(Wraps DELETE /api/v2/content/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". Record identifier returned by the corresponding list or create tool; use a real ID."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "combine_clips",
-    "title": "Combine clips into a finished video",
-    "kind": "write",
-    "readOnly": false,
-    "destructive": false,
-    "description": "Extends a video draft (`id`) with more clips and image cards into ONE finished video, rendered by flayr and saved as a NEW linked draft (same brand, caption copied, credits merged, labelled variant:combined). Nothing is posted and the original is unchanged. Use it to show a finished print with painting/assembly clips before or after it. `segments` (2-8, in order) must include the video itself as { kind: \"clip\", contentId: id }; clips are Library videos (contentId) or uploads (storageId from upload_media) with inMs/outMs (or durationMs = the clip's full length); cards are images (contentId of a Library image or video thumbnail, or imageStorageId) with durationMs and optional text. `transition` cut|crossfade, `audio` keep|mute_extras|main_across. Max 60 min by default (long-form: cold open + trimmed recording + bumpers). Costs 25 Embers per started minute of output for the first 3 min, then 5 per further started minute by default (refunded on failure). Returns a jobId — poll get_job_status."
-  },
-  {
-    "name": "get_job_status",
+    "name": "content_job_get",
     "title": "Get a render/generation job status",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "Status of an async job (combine_clips, or an API video generation): pending, processing, completed or failed. For a combine, `resultContentId` is the new draft once completed; a failed combine is refunded automatically. Poll every 10-30 s — renders take about a minute."
+    "description": "[read-only] Status of an async job (video_clips_combine, ads_motion_ad_render, or an API video generation): pending, processing, completed or failed. For a combine or a motion ad, `resultContentId` is the new draft once completed; a failed combine is refunded automatically. Poll every 10-30 s — renders take about a minute. Was get_job_status (still callable for one release).\n(Wraps GET /api/v2/generate/status/{jobId}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "description": "e.g. \"jobId_123\". Job identifier returned when the job was queued."
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "publish",
+    "name": "publish_post_create",
     "title": "Publish or schedule a post (goes live)",
-    "kind": "publish",
     "readOnly": false,
     "destructive": true,
-    "description": "PUBLISHES TO REAL SOCIAL ACCOUNTS. Posts now, or at `scheduledAt` (ISO-8601, future). Prefer `contentId` (a draft from create_content: its text and media become the post) over inline `content`. The post goes out through the target brand's own connected accounts. Always pass an `idempotencyKey` so a retry never double-posts. The same safety gates as the dashboard apply: platform readiness/media rules are checked up front (422); if the brand requires scheduled-post review nothing is sent and you get { status: \"pending-review\", reviewId }; a missing required creator credit in a push-down brand is refused (422 attribution_missing) or held; the \"Posted with flayr.social\" caption watermark and video watermark follow the plan (409 watermark_pending means the watermarked video is still rendering — retry after retryAfterSeconds). `facebook: { contentType: \"reel\" }` posts a Facebook Reel (exactly one video), `\"story\"` a Story, `\"feed\"` a regular post; `instagram.contentType` works the same; omitted → the draft's saved post type. `pinterest: { boardId, title, link }` picks the board (ids from list_pinterest_boards; required: omitted → the brand's last-picked board for that account, flagged as defaultBoardApplied, else 422 pinterest_board_required), pin title and destination link. `requiresApproval: true` files it for human approval instead of posting. A draft that is already scheduled on one of the platforms is refused (409 already_booked): change the booked post instead, or pass `allowDuplicateBooking: true` only when the user asked to post it again. Needs the `publish` scope (or admin) and the Pro plan or higher; each publish counts against the plan's direct posts for the month. Confirm with the user before posting now. Then call get_content to see the live URLs."
+    "description": "[PUBLISHES to social accounts · `publish` scope] PUBLISHES TO REAL SOCIAL ACCOUNTS. Posts now, or at `scheduledAt` (ISO-8601, future), through the target brand's own connected accounts. Prefer `contentId` (a draft from content_create: its text and media become the post) over inline `content`. Always pass an `idempotencyKey` so a retry never double-posts. `dryRun: true` returns each platform's final caption and the warnings without posting. `requiresApproval: true` files it for human approval instead of posting. Full description and schema: describe_tool {\"name\":\"publish_post_create\"}.\n(Wraps POST /api/v2/publish.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "e.g. \"Example\". Post text."
+        },
+        "contentId": {
+          "type": "string",
+          "description": "e.g. \"contentId_123\"."
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"instagram\"]. Target social platform identifiers. One of 16 values, e.g. \"instagram\", \"tiktok\", \"youtube\"."
+        },
+        "altText": {
+          "description": "Format: JSON; e.g. \"Example\". Several shapes; describe_tool shows them."
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "e.g. \"https://example.com/image.jpg\"."
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "e.g. \"https://example.com/video.mp4\"."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\"."
+        },
+        "scheduledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g.…"
+        },
+        "requiresApproval": {
+          "type": "boolean",
+          "default": false,
+          "description": "e.g. false."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "e.g. \"Example\". Unique per API key."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "default": false,
+          "description": "e.g. false. FFE-2272: book nothing."
+        },
+        "allowDuplicateBooking": {
+          "type": "boolean",
+          "default": false,
+          "description": "e.g. false."
+        },
+        "onBooked": {
+          "type": "string",
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "move"
+          ],
+          "description": "e.g. \"refuse\"."
+        }
+      },
+      "required": [
+        "platforms"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "get_post",
+    "name": "publish_post_get",
     "title": "Get a scheduled post's first comments",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "A post (`id` = convexPostId from publish, or posts[].id from get_content): status, slot, platforms, and while it is scheduled the first comment each platform will publish and whether it can be changed now."
+    "description": "[read-only] A post (`id` = convexPostId from publish, or posts[].id from get_content): status, slot, platforms, its full caption `text` (never cut), its name `displayTitle`, its `contentId`, its internal labels and per-platform/account instanceLabels, and while it is scheduled the first comment each platform will publish and whether it can be changed now. Was get_post (still callable for one release).\n(Wraps GET /api/v2/posts/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". The post: `convexPostId` from POST /api/v2/publish, or `posts[].id` from GET /api/v2/content/{id}."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "update_scheduled_post",
-    "title": "Edit a scheduled post (caption, first comments, platforms)",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "CHANGES WHAT A SCHEDULED POST WILL PUBLISH on real accounts, keeping its slot, accounts, options, labels and draft. `firstComment` sets per-platform first comments (linkedin, facebook, instagram, threads, youtube; null removes; X/Bluesky have none); `text` / `platformText` change the caption; `applyAutoFirstComment: true` adds the brand's auto first comment where none is set; `removePlatforms` drops platforms from this booking (e.g. a duplicate TikTok). Updated in place when the platform scheduler allows it, otherwise re-booked at the same slot (status \"rebooked\", new postId). Refused within 5 minutes of the slot. Repeating the same edit returns \"unchanged\". Needs the `publish` scope (or admin) and the Pro plan or higher; each publish counts against the plan's direct posts for the month. Confirm the new text with the user first."
-  },
-  {
-    "name": "cancel_scheduled_post",
+    "name": "publish_post_cancel",
     "title": "Cancel a scheduled post",
-    "kind": "publish",
     "readOnly": false,
     "destructive": true,
-    "description": "Takes a SCHEDULED post off the platform schedule and marks it cancelled (the draft stays, so it can be published again). Safe to repeat. Refused within 5 minutes of the slot, and when the platform will not remove it (some YouTube uploads). Needs the `publish` scope (or admin) and the Pro plan or higher; each publish counts against the plan's direct posts for the month. Confirm with the user first."
+    "description": "[PUBLISHES to social accounts · `publish` scope] Takes a SCHEDULED post off the platform schedule and marks it cancelled (the draft stays, so it can be published again). Safe to repeat. Refused within 5 minutes of the slot, and when the platform will not remove it (some YouTube uploads). For a post that is already live use publish_post_delete. A post still held for review is discarded instead (`discarded: true`, nobody emailed); the brand owner's account-wide key may discard it. Needs the `publish` scope (or admin) and the Pro plan or higher; each publish counts against the plan's direct posts for the month. Confirm with the user first. Was cancel_scheduled_post (still callable for one release).\n(Wraps DELETE /api/v2/posts/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". The post: `convexPostId` from POST /api/v2/publish, or `posts[].id` from GET /api/v2/content/{id}."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_reviews",
-    "title": "List scheduled-post reviews",
-    "kind": "read",
+    "name": "publish_post_caption_update",
+    "title": "Edit the caption of a published post",
+    "readOnly": false,
+    "destructive": true,
+    "description": "[PUBLISHES to social accounts · `publish` scope] CHANGES THE CAPTION OF A POST THAT IS ALREADY LIVE on real accounts, in place (same post, likes and comments stay). Works on Facebook, LinkedIn, YouTube, Pinterest, Reddit, Google Business and Telegram; Instagram, TikTok, Threads and X do not allow it (listed in `skipped`). Pass `text` (every platform) and/or `platformText` ({ linkedin: \"…\" }); `platforms` limits it to some platforms; `dryRun: true` shows the plan and sends nothing. Full description and schema: describe_tool {\"name\":\"publish_post_caption_update\"}.\n(Wraps PATCH /api/v2/posts/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". The post: `convexPostId` from POST /api/v2/publish, or `posts[].id` from GET /api/v2/content/{id}."
+        },
+        "text": {
+          "type": "string",
+          "description": "e.g. \"Discover our new collection.\". The caption (every platform without its own)."
+        },
+        "platformText": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "e.g. {}. Per-platform captions, merged into the draft's: { \"linkedin\": \"…\" } sets one, null / \"\" clears it; null clears them all."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "description": "e.g. false. With `switchAccounts` on a post held for review: preview the switch (status \"would_switch\"), nothing written."
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"instagram\"]. LIVE post only: edit the caption on these platforms only (each must be live on the post)."
+        },
+        "placeholderOverride": {
+          "type": "string",
+          "description": "e.g. \"Example\". LIVE post only: why a caption that looks like an internal note (e.g. \"[cut 3] …\") is really meant."
+        },
+        "acknowledgeAds": {
+          "type": "boolean",
+          "description": "e.g. false. LIVE post only: go ahead although a running boost / ad uses the post (Meta re-reviews the ad)."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "publish_post_delete",
+    "title": "Take a published post down (unpublish or delete)",
+    "readOnly": false,
+    "destructive": true,
+    "description": "[DESTRUCTIVE] TAKES A LIVE POST DOWN from real accounts. `takedown`: \"unpublish\" (per platform; `platforms` = \"facebook,linkedin\" to pick, default every live platform that allows it) or \"delete\" (the whole post). Two steps: call it first WITHOUT `confirm` to get the plan (status \"confirm-required\", nothing changed), show it to the user, then repeat with `confirm: true`. Refused while a running boost / ad uses the post (ad_running): offer to pause the ad first, or pass `acknowledgeAds: true` if the user accepts that the ad breaks. flayr's post follows (each platform marked, cancelled once none is live). Answers per platform `ok` and `confirmation`. For a scheduled (not yet live) post use publish_post_cancel. Needs the `publish` scope (or admin) and the Pro plan or higher. Every call is audited. Was take_down_post (still callable for one release).\n(Wraps DELETE /api/v2/posts/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". The post: `convexPostId` from POST /api/v2/publish, or `posts[].id` from GET /api/v2/content/{id}."
+        },
+        "takedown": {
+          "type": "string",
+          "enum": [
+            "unpublish",
+            "delete"
+          ],
+          "description": "e.g. \"unpublish\". LIVE post only: how to take it down."
+        },
+        "platforms": {
+          "type": "string",
+          "description": "e.g. \"Example\". LIVE post, takedown=unpublish: comma-separated platforms (default: every live platform that allows it)."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "e.g. false. LIVE post: true to really take it down; otherwise only the plan."
+        },
+        "acknowledgeAds": {
+          "type": "boolean",
+          "description": "e.g. false. LIVE post: go ahead although a running boost / ad uses it."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "publish_failed_list",
+    "title": "List the Failed tab",
     "readOnly": true,
     "destructive": false,
-    "description": "Scheduled posts waiting for (or given) a human sign-off, oldest slot first. `canApprove` tells whether THIS connection may approve each one."
+    "description": "[read-only] The Schedule → Failed backlog of the brand: one row per platform of a post that did not go out, with its row `id`, postId, contentId, account, slot, lastError, reasonClass and `coverage` (\"live\" / \"rebooked\" when the platform is now covered elsewhere, null when nothing known covers it). Filters: state (open = what the tab shows, the default), platform, zernioAccountId, reasonClass, slotAfter / slotBefore. Follow `cursor` until it is null; a page can be short. Was list_failed (still callable for one release). Full description and schema: describe_tool {\"name\":\"publish_failed_list\"}.\n(Wraps GET /api/v2/failed.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\". Brand identifier from list_brands; use a real ID."
+        },
+        "state": {
+          "type": "string",
+          "default": "open",
+          "enum": [
+            "open",
+            "pending",
+            "retrying",
+            "dismissed",
+            "resolved"
+          ],
+          "description": "e.g. \"open\". Processing state to select."
+        },
+        "platform": {
+          "type": "string",
+          "description": "e.g. \"instagram\". Social platform identifier."
+        },
+        "zernioAccountId": {
+          "type": "string",
+          "description": "e.g. \"zernioAccountId_123\". Zernio connected account identifier."
+        },
+        "reasonClass": {
+          "type": "string",
+          "enum": [
+            "auth_or_account",
+            "content",
+            "transient",
+            "unknown"
+          ],
+          "description": "e.g. \"auth_or_account\". Failure category to filter."
+        },
+        "slotAfter": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g. \"2026-11-20T12:00:00-06:00\"."
+        },
+        "slotBefore": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g. \"2026-11-20T12:00:00-06:00\". Only rows whose slot is before this instant."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Integer, e.g. 20. Items per page (1-50, default 20)."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque string, e.g. \"eyJvIjoyMH0\". The `nextCursor` of the previous page. Omit for the first page."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "String array, e.g. [\"id\", \"title\"]. Top-level item fields to return instead of the summary. Default: a summary of each item's plain fields."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "decide_review",
-    "title": "Approve or hold a scheduled post",
-    "kind": "publish",
+    "name": "publish_post_retry",
+    "title": "Retry a failed post",
     "readOnly": false,
     "destructive": true,
-    "description": "decision \"approve\" sends a held post to the platform for its slot (GOES LIVE) — needs the explicit `review` scope (admin does not include it) and never works on a post the same connection created. decision \"hold\" takes a scheduled post off the platform schedule — needs `review` or `publish`. Agency plan. `id` is a reviewId or a convexPostId."
+    "description": "[PUBLISHES to social accounts · `publish` scope] Sends a failed (or partially failed) post again, like the dashboard's Retry: `id` is the post id (convexPostId, or postId from publish_failed_list). A post the platform scheduler holds resends only its failed platforms; one that failed before the scheduler sends its stored, approved request again. Answers per platform published / failed / pending. Pass a fresh `idempotencyKey`; repeating an idempotencyKey never posts twice (it answers `replayed: true`). It reaches real social accounts: confirm with the user first. Was retry_post (still callable for one release).\n(Wraps POST /api/v2/posts/{id}/retry.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". The post: `convexPostId` from POST /api/v2/publish, `posts[].id` from GET /api/v2/content/{id}, or `postId` from GET /api/v2/failed."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,255}$",
+          "description": "e.g. \"Example\". Your key for this retry (or the Idempotency-Key header). Reuse it to repeat the call safely; use a new one to retry again."
+        }
+      },
+      "required": [
+        "id",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_approvals",
-    "title": "List content waiting for your approval",
-    "kind": "read",
+    "name": "approvals_bulk_decide",
+    "title": "Approve, reject or archive many held items at once",
+    "readOnly": false,
+    "destructive": true,
+    "description": "[DESTRUCTIVE] Decides 1–100 held-content items from approvals_list (`ids`) in one call, each exactly as approvals_decide would. `action` \"approve\" marks content approved (NOT posted) or resumes a parked workflow run (which may publish — GOES LIVE); \"reject\" sends content back to draft and cancels a parked run (`note` = reason, required when the org asks for one); \"archive\" closes the approval and archives the content (restorable). Ad budget requests (\"ad_budget\") and rotation drafts are NEVER bulk-approved: they come back `skipped`; approve those one at a time with approvals_decide. Full description and schema: describe_tool {\"name\":\"approvals_bulk_decide\"}.\n(Wraps POST /api/v2/approvals/bulk.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\"]. Record identifiers returned by the corresponding list tool."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "reject",
+            "archive",
+            "approve"
+          ],
+          "description": "e.g. \"reject\". Operation to perform."
+        },
+        "note": {
+          "type": "string",
+          "description": "e.g. \"Example\". On reject: the reason. Optional unless the org requires one. On approve: recorded with the decision."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "description": "e.g. false. Preview the result without applying changes."
+        },
+        "when": {
+          "description": "Format: JSON; e.g. \"tray\". Approve only. \"tray\" (the default): approved, not booked. { spread }: approved and booked in `ids` order. Several shapes; describe_tool shows them."
+        }
+      },
+      "required": [
+        "ids",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "approvals_tray_list",
+    "title": "List approved items waiting to be scheduled",
     "readOnly": true,
     "destructive": false,
-    "description": "Content held for approval that waits on the account owner's decision, newest first: posts filed with publish `requiresApproval: true`, drafts submitted for review, and workflow runs parked at an approval gate. `kind` is \"manual\" or \"workflow\". Needs the explicit `approve` scope (admin does not include it). Agency plan."
+    "description": "[read-only] FFE-2225: the \"To schedule\" tray: content that was approved but never booked (approvals_bulk_decide with `when` \"tray\", the default). Tray items never post on their own. Book one with approvals_tray_book (booked as already reviewed, so a required-review brand does not hold it again), or approve a new batch with `when: { spread }` to book them out on a cadence. Paged: pass `nextCursor` back as `cursor` until it is null; `brandId` narrows to one brand.\n(Wraps GET /api/v2/approvals/tray.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\". \"personal\" or a brand id; a brand-bound key only sees its own brand."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "e.g. 20. Maximum number of results to return."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "e.g. \"eyJvIjoyMH0\". `nextCursor` from the previous page."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "decide_approval",
-    "title": "Approve or reject held content",
-    "kind": "publish",
+    "name": "approvals_tray_book",
+    "title": "Book an approved item from the To schedule tray",
     "readOnly": false,
     "destructive": true,
-    "description": "Same rules as the dashboard: only the assigned approver may decide. On a \"workflow\" approval, decision \"approve\" resumes the parked run, whose next steps may publish (GOES LIVE); \"reject\" cancels it. On a \"manual\" approval, \"approve\" only marks the content approved — nothing is posted until you call publish with its contentId — and \"reject\" returns it to draft. Needs the explicit `approve` scope (admin does not include it). Agency plan. Repeating the same decision is safe (alreadyDecided: true). Confirm with the user before approving a workflow approval."
+    "description": "[PUBLISHES to social accounts · `publish` scope] FFE-2226: books ONE item from approvals_tray_list (`contentId`) at `scheduledAt` (ISO, 2 minutes to 400 days ahead). It GOES LIVE at that time: confirm the item and the time with the user first. Booked as already reviewed, so a brand whose review mode is \"required\" does not hold it for review again. `platforms` defaults to all of the content's platforms. Retrying is safe. Needs the `approve` (or `approvals:decide`) scope as well as `publish`, on the Agency plan, and the user must be allowed to decide the content's approval. Undo with approvals_tray_unbook.\n(Wraps POST /api/v2/approvals/tray/book.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "contentId": {
+          "type": "string",
+          "description": "e.g. \"contentId_123\". A `contentId` from GET /api/v2/approvals/tray."
+        },
+        "scheduledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g. \"2026-11-20T12:00:00-06:00\". ISO-8601, 2 minutes to 400 days ahead."
+        },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"instagram\"]. A subset of the content's platforms; default all of them."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "e.g. \"Example\". Optional; default one per content approval and time, so a retry books nothing twice."
+        }
+      },
+      "required": [
+        "contentId",
+        "scheduledAt"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_queues",
-    "title": "List posting queues",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "Posting (drip) queues of one brand. A queue posts one item every cadenceHours at timeOfDay in its timezone, keeping `lookahead` items booked at the platform."
-  },
-  {
-    "name": "get_queue",
-    "title": "Get a posting queue",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "A queue and its items in order, with each item's state (queued · publishing · scheduled · posted · failed · skipped), booked or projected slot, and attribution status."
-  },
-  {
-    "name": "create_queue",
-    "title": "Create a posting queue",
-    "kind": "publish",
+    "name": "approvals_tray_unbook",
+    "title": "Unbook a scheduled post back into the To schedule tray",
     "readOnly": false,
     "destructive": true,
-    "description": "Creates a posting queue. Once items are added it BOOKS REAL POSTS on the given platforms on its cadence (default daily 19:00 America/Chicago, 2 booked ahead). Use `startsAt` to hold everything until a date. Needs the `publish` scope (or admin) on the Agency plan or higher."
+    "description": "[DESTRUCTIVE] FFE-2226: cancels ONE scheduled post (`postId`, the `convexPostId` from a booking) made from approved content, so it will not publish; the content is not deleted and goes back to the \"To schedule\" tray (approvals_tray_list) to be booked again. Confirm with the user first. Only for a post made from tray content; cancel any other post with publish_post_cancel. Needs the `approve` (or `approvals:decide`) scope as well as `publish`, on the Agency plan.\n(Wraps POST /api/v2/approvals/tray/unbook.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "e.g. \"postId_123\". The post id (`convexPostId` from a booking, or `id` from GET /api/v2/posts)."
+        }
+      },
+      "required": [
+        "postId"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "update_queue",
-    "title": "Update, pause or resume a queue",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "`status: \"paused\"` stops new bookings (already-booked posts stay booked); \"active\" resumes. Other fields (platforms, cadenceHours, timeOfDay, lookahead, startsAt, name) apply from the next booking. Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "delete_queue",
-    "title": "Delete a posting queue",
-    "kind": "destructive",
-    "readOnly": false,
-    "destructive": true,
-    "description": "DESTRUCTIVE: deletes the queue (its drafts stay in the library). With posts booked at the platform it is refused (409) unless `unschedule: true`, which first deletes those platform posts. Needs the `publish` scope (or admin) on the Agency plan or higher. Ask the user before calling."
-  },
-  {
-    "name": "add_queue_items",
-    "title": "Add drafts to a queue",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "Appends drafts (content ids) to the end of a queue — they will be BOOKED AND POSTED on the queue's schedule. Use `contentIds`, or `items` for a per-item YouTube title or platforms. Drafts of another brand, duplicates, archived drafts and drafts without a video for a video platform come back in `rejected`. Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "queue_item_action",
-    "title": "Skip, retry, unschedule, retitle or move a queue item",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "`action`: \"skip\" passes over a queued item; \"retry\" puts a failed/skipped item back in line; \"unschedule\" deletes a booked platform post and puts the item back in line. Also `youtubeTitle`, per-item `platforms`, and `position` (0-based among waiting items). Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "remove_queue_item",
-    "title": "Remove an item from a queue",
-    "kind": "destructive",
-    "readOnly": false,
-    "destructive": true,
-    "description": "DESTRUCTIVE: removes an item (the draft stays in the library). A booked (`scheduled`) item is refused (409) unless `unschedule: true`, which deletes its platform post first. Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "reorder_queue_items",
-    "title": "Reorder waiting queue items",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "Send every waiting (queued) item id exactly once, in the new order. Booked, posted, failed and skipped items keep their places. Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "get_analytics",
+    "name": "analytics_get",
     "title": "Analytics overview",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "Engagement overview for the last 7, 30 or 90 days. Pro plan or higher."
+    "description": "[read-only] Engagement overview for the last 7, 30 or 90 days. Pro plan or higher. Was get_analytics (still callable for one release).\n(Wraps GET /api/v2/analytics.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "range": {
+          "type": "string",
+          "enum": [
+            "7d",
+            "30d",
+            "90d"
+          ],
+          "default": "30d",
+          "description": "e.g. \"7d\". Analytics date range."
+        },
+        "groupBy": {
+          "type": "string",
+          "description": "e.g. \"Example\". A label key (e.g. `cut`, `variant`). Returns the per-label / per-experiment breakdown instead of brand totals: the same body as `GET /api/v2/analytics/experiments?key=<groupBy>` (which also takes `window`, `metric`, `brandId`, `format`, `include`)."
+        },
+        "labelKey": {
+          "type": "string",
+          "description": "e.g. \"Example\". FFE-1204: alias of `groupBy`. Use at most one of `groupBy`, `labelKey`, `experimentId` (two → 422)."
+        },
+        "experimentId": {
+          "type": "string",
+          "description": "e.g. \"experimentId_123\". FFE-1204: one experiment's per-variant results instead of brand totals: the same body as `GET /api/v2/experiments/{id}/results` (incl. % watched per arm; unreported watch data is `null`, never 0)."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "query_insights",
+    "name": "analytics_insights_query",
     "title": "Run a custom insight query",
-    "kind": "read",
     "readOnly": true,
     "destructive": false,
-    "description": "Read-only analytics query: one `metric` aggregated (median by default) over posts, broken down by up to a few dimensions (platform, weekday, hour, brand, campaign, postType, label:<key>, arm), at a fixed post age `window` (48h / 7d / 30d / lifetime) so posts are compared fairly. Every row carries its sample size n; platforms that do not report the metric are listed in `availability`, never counted as 0. Pro plan or higher."
+    "description": "[read-only] Read-only analytics query: one `metric` aggregated (median by default) over posts, broken down by up to a few dimensions (platform, weekday, hour, brand, campaign, postType, label:<key>, arm), at a fixed post age `window` (48h / 7d / 30d / lifetime) so posts are compared fairly. Every row carries its sample size n; platforms that do not report the metric are listed in `availability`, never counted as 0. Pro plan or higher. Was query_insights (still callable for one release). Full description and schema: describe_tool {\"name\":\"analytics_insights_query\"}.\n(Wraps POST /api/v2/insights/query.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "default": "json",
+          "enum": [
+            "json",
+            "csv"
+          ],
+          "description": "e.g. \"json\"."
+        },
+        "metric": {
+          "type": "string",
+          "default": "impressions",
+          "description": "e.g. \"impressions\". Metric to measure. One of 19 values, e.g. \"impressions\", \"views\", \"engagement\"."
+        },
+        "aggregation": {
+          "type": "string",
+          "default": "median",
+          "enum": [
+            "sum",
+            "mean",
+            "median",
+            "p90",
+            "count",
+            "pooled"
+          ],
+          "description": "e.g. \"sum\"."
+        },
+        "breakdown": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\"]."
+        },
+        "window": {
+          "type": "string",
+          "default": "7d",
+          "enum": [
+            "48h",
+            "7d",
+            "30d",
+            "lifetime"
+          ],
+          "description": "e.g. \"48h\"."
+        },
+        "interval": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ],
+          "description": "e.g. \"day\". Adds a time series bucketed by publish date."
+        },
+        "filters": {
+          "type": "object",
+          "description": "e.g. {\"labels\":[\"campaign:summer\"]}. Fields: labels, excludeLabels, campaignId, experimentId, platforms."
+        },
+        "dateFrom": {
+          "type": "string",
+          "description": "e.g. \"2026-11-01\". ISO date or epoch ms (publish time)."
+        },
+        "dateTo": {
+          "type": "string",
+          "description": "e.g. \"2026-11-20\". ISO date or epoch ms. Default: now."
+        },
+        "tzOffsetMinutes": {
+          "type": "integer",
+          "description": "e.g. 1."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\"."
+        },
+        "formula": {
+          "type": "object",
+          "description": "e.g. {\"series\":{\"A\":{\"metric\":\"impressions\"}},\"expression\"… Fields: series, expression, format."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "compare_labels",
-    "title": "Compare posts by a label (A/B)",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "Splits every labelled post by the values of one label key (e.g. key \"cut\" → cut:opus vs cut:raw) and reports medians with n per group at the 48h / 7d snapshot. Descriptive, not a significance test. Pro plan or higher."
-  },
-  {
-    "name": "list_experiments",
-    "title": "List experiments",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "A/B experiments. Content joins one by carrying the label `experiment:<id>` plus `<compareKey>:<variant>`."
-  },
-  {
-    "name": "get_experiment",
-    "title": "Get an experiment",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "One experiment: hypothesis, variants, compareKey, window and status."
-  },
-  {
-    "name": "create_experiment",
-    "title": "Create an experiment",
-    "kind": "write",
+    "name": "approvals_preview_create",
+    "title": "Share content for human approval",
     "readOnly": false,
     "destructive": false,
-    "description": "Creates an A/B experiment. Then tag drafts with its `label` (experiment:<id>) and `<compareKey>:<variant>` via update_content `labels`, publish them, and read get_experiment_results."
+    "description": "[writes flayr data · `write` scope] Create a revocable preview for posts, a sample, campaign, section or calendar. kind post or sample takes 1–300 contentIds (several posts may share one preview, each decided separately); campaign needs campaignId, section needs campaignId+sectionId, calendar needs from/to (at most 92 days; posts booked without a saved render are included as post items). A preview holds at most 300 items; the human view pages 50 at a time and offers \"Approve all in this preview\" (an OK on every open item, under the brand approval policy; refused items are skipped and listed). Full description and schema: describe_tool {\"name\":\"approvals_preview_create\"}.\n(Wraps POST /api/v2/approval-previews.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\"."
+        },
+        "title": {
+          "type": "string",
+          "description": "e.g. \"Summer collection\". Display title."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "post",
+            "sample",
+            "campaign",
+            "section",
+            "calendar"
+          ],
+          "description": "e.g. \"post\". Item category."
+        },
+        "contentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\"]."
+        },
+        "campaignId": {
+          "type": "string",
+          "description": "e.g. \"campaignId_123\". Required for campaign and section."
+        },
+        "sectionId": {
+          "type": "string",
+          "description": "e.g. \"sectionId_123\". Required for section."
+        },
+        "from": {
+          "type": "number",
+          "description": "e.g. 1. Calendar start, Unix milliseconds."
+        },
+        "to": {
+          "type": "number",
+          "description": "e.g. 1. Exclusive calendar end; at most 92 days after from."
+        },
+        "expiresInHours": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 168,
+          "default": 24,
+          "description": "e.g. 24. Hours until the approval preview expires."
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "e.g. [{\"contentId\":\"contentId_123\",\"at\":\"2026-11-20T12:00:0… Each item: contentId, at."
+        }
+      },
+      "required": [
+        "brandId",
+        "title",
+        "kind"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "update_experiment",
-    "title": "Update an experiment",
-    "kind": "write",
+    "name": "approvals_preview_get",
+    "title": "Read human preview decisions",
+    "readOnly": true,
+    "destructive": false,
+    "description": "[read-only] Read the human's per-item verdicts: verdicts.items[] has one row per item with verdict ok (approved under the brand policy), edit (apply note exactly as written, then create a new preview) or hold (leave it), plus note, applied/pending/failed state and proof type. An ok on an item with a proposed slot (proposedAt) is booked there automatically: read booking (booked/failed/skipped), bookAt and bookingError. An ok without a slot only signs off. Edit and hold never book. events keeps the full audit trail. Needs the creating key with write scope. A verdict never overrides the human approval policy. Was get_approval_preview (still callable for one release).\n(Wraps GET /api/v2/approval-previews/{id}.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". Record identifier returned by the corresponding list or create tool; use a real ID."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "account_plans_list",
+    "title": "List plans",
+    "readOnly": true,
+    "destructive": false,
+    "description": "[read-only] The plans flayr sells today: price (USD monthly, USD per year annual), monthly Embers, seats, brands, connected accounts and features. `intervals` lists what account_checkout_start accepts for each plan; `checkout` says how it is bought. Was list_plans (still callable for one release).\n(Wraps GET /api/v2/billing/plans.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "account_checkout_start",
+    "title": "Start a checkout",
     "readOnly": false,
     "destructive": false,
-    "description": "Changes an experiment's fields (e.g. status \"running\" / \"done\", endAt, notes). Only the fields you pass change."
+    "description": "[writes flayr data · `write` scope] Returns a checkout link for a plan from account_plans_list (`interval` monthly or annual, default monthly). A HUMAN opens it and pays: Stripe Checkout for individual plans, the organization set-up page for org plans, or the plan page when the account already has a card. This call never charges anything. Only call it when the user asks to upgrade. Was start_checkout (still callable for one release).\n(Wraps POST /api/v2/billing/checkout.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "string",
+          "description": "e.g. \"Example\". A plan id from list_plans (e.g. starter, pro)."
+        },
+        "interval": {
+          "type": "string",
+          "enum": [
+            "monthly",
+            "annual"
+          ],
+          "description": "e.g. \"monthly\". Default monthly."
+        }
+      },
+      "required": [
+        "plan"
+      ],
+      "additionalProperties": false
+    }
   },
   {
-    "name": "delete_experiment",
-    "title": "Delete an experiment",
-    "kind": "destructive",
+    "name": "account_subscription_get",
+    "title": "Subscription status",
+    "readOnly": true,
+    "destructive": false,
+    "description": "[read-only] The current plan and Embers balance of the connected flayr account, with the link where the owner manages billing. Was subscription_status (still callable for one release).\n(Wraps GET /api/v2/billing/subscription.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "account_signup_start",
+    "title": "Create a flayr account (agent)",
+    "readOnly": false,
+    "destructive": false,
+    "description": "[writes flayr data · `write` scope] Creates a flayr account for an AI agent, no key or browser needed: sends a 6-digit code to `email` (an inbox you read, e.g. AgentMail). Calling it accepts the flayr Terms of Service and Privacy Policy for the account. Every agent account starts on the Free plan. If the address already has a flayr account, the same call is how an agent logs in: account_signup_verify then returns a capped key on that account. Was agent_signup (still callable for one release).\n(Wraps POST /api/v2/agent-signup.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Format: email; e.g. \"person@example.com\". The agent's own inbox; the code is sent here."
+        },
+        "agentName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "e.g. \"Content Assistant\". Name of the agent creating the account."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Format: email; e.g. \"person@example.com\". The human who answers for the agent (may be required by flayr's abuse settings)."
+        },
+        "intendedUse": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "e.g. \"Example\". What the agent will use flayr for."
+        }
+      },
+      "required": [
+        "email",
+        "agentName",
+        "intendedUse"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "account_signup_verify",
+    "title": "Verify agent sign-up",
+    "readOnly": false,
+    "destructive": false,
+    "description": "[writes flayr data · `write` scope] Checks the emailed code and returns an API key (shown once). New address: the new account's first key (`account: \"new\"`). Address that already has a flayr account: a NEW key on that account, capped at read + write (`account: \"existing\"`); the account holder and every organization owner/admin get email and in-app notices plus a dashboard banner and can revoke it, and accounts with SSO or with \"Allow agent login\" off refuse (403). Reconnect to this MCP server with `Authorization: Bearer <apiKey>`. Was agent_signup_verify (still callable for one release).\n(Wraps POST /api/v2/agent-signup/verify.)",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Format: email; e.g. \"person@example.com\". Email address."
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$",
+          "description": "e.g. \"123456\". Six-digit verification code emailed to the account owner."
+        }
+      },
+      "required": [
+        "email",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "approvals_list",
+    "title": "List everything waiting for a decision",
+    "readOnly": true,
+    "destructive": false,
+    "description": "[read-only] Lists what waits on the user's decision. kind \"inbox\" (default) is the approvals inbox: held content, workflow approvals, ad budget requests and automation changes, each item with its own `kind` and `summary`. kind \"review\" is scheduled posts held for review. kind \"group\" is held content as one group per piece (its variants together). kind \"ad_campaign\" is ad campaigns proposed for an admin's approval before they can be switched on. kind \"lead_follow_up\" is whether the automatic lead reply is approved as saved now. Paged: pass `nextCursor` back as `cursor` until it is null. Full description and schema: describe_tool {\"name\":\"approvals_list\"}.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "inbox",
+            "review",
+            "group",
+            "ad_campaign",
+            "lead_follow_up"
+          ],
+          "description": "Which mode, e.g. \"inbox\". Default \"inbox\"."
+        },
+        "status": {
+          "type": "string",
+          "default": "pending",
+          "enum": [
+            "pending",
+            "rejected"
+          ],
+          "description": "e.g. \"pending\". Status to select or set."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\"."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "e.g. 1. Rows per page."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "e.g. \"eyJvIjoyMH0\"."
+        },
+        "window": {
+          "type": "string",
+          "default": "all",
+          "enum": [
+            "in",
+            "upcoming",
+            "all"
+          ],
+          "description": "e.g. \"in\". Time window to select."
+        },
+        "slotBefore": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g.…"
+        },
+        "slotAfter": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g.…"
+        },
+        "postStatus": {
+          "type": "string",
+          "description": "e.g. \"Example\"."
+        },
+        "includeGone": {
+          "type": "boolean",
+          "default": false,
+          "description": "e.g. false."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "String array, e.g. [\"id\", \"title\"]."
+        },
+        "brand": {
+          "type": "string",
+          "description": "e.g. \"Example\"."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "approvals_decide",
+    "title": "Approve or reject waiting items",
     "readOnly": false,
     "destructive": true,
-    "description": "DESTRUCTIVE: deletes the experiment record (content keeps its labels). Ask the user before calling."
+    "description": "[PUBLISHES to social accounts · `publish` scope] Decides items from approvals_list, with the kind they were listed under. kind \"inbox\" (default): one item (`id`), decision \"approve\" or \"reject\" (ad budget requests may answer 409 confirmation_required: repeat with `confirmAmountMinor` after the user confirms the amount). kind \"review\": one held post (`id`), or 1–100 (`ids`, with `dryRun: true` first). kind \"group\": one piece (`id` = the group id) with per-variant `members`. kind \"ad_campaign\": one proposed campaign (`id`), decision \"approve\" or \"reject\" with a `reason`; approving does not switch it on. Full description and schema: describe_tool {\"name\":\"approvals_decide\"}.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "inbox",
+            "review",
+            "group",
+            "ad_campaign",
+            "lead_follow_up"
+          ],
+          "description": "Which mode, e.g. \"inbox\". Default \"inbox\"."
+        },
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". An approval id."
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject"
+          ],
+          "description": "e.g. \"approve\". Review decision."
+        },
+        "note": {
+          "type": "string",
+          "description": "e.g. \"Example\". On reject: the reason."
+        },
+        "confirmAmountMinor": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "e.g. 0."
+        },
+        "backRunLeadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\"]."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"a1234567890\"]."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "default": false,
+          "description": "e.g. false. Preview the result without applying changes."
+        },
+        "pastSlot": {
+          "description": "Format: JSON; e.g. \"now\". Several shapes; describe_tool shows them."
+        },
+        "collabSide": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "grantee"
+          ],
+          "description": "e.g. \"owner\"."
+        },
+        "members": {
+          "description": "Format: JSON; e.g. \"all\". Several shapes; describe_tool shows them."
+        },
+        "reason": {
+          "type": "string",
+          "description": "e.g. \"Example\"."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\"."
+        },
+        "agentName": {
+          "type": "string",
+          "description": "e.g. \"Content Assistant\". Which agent is acting."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "get_experiment_results",
-    "title": "Experiment results",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "The experiment's posts split by its compareKey, with the leading variant by its primary metric and n per arm. Small samples: read medians with their n."
-  },
-  {
-    "name": "list_text_templates",
-    "title": "List formats (text templates)",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "Reusable text shapes per brand: sections, length targets, hook patterns, CTA slots and guardrails. Use one to shape a draft's text before create_content."
-  },
-  {
-    "name": "get_text_template",
-    "title": "Get a format",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "One format (text template) with its full structure and example."
-  },
-  {
-    "name": "create_text_template",
-    "title": "Create a format",
-    "kind": "write",
-    "readOnly": false,
-    "destructive": false,
-    "description": "Creates a reusable format (text template) in a brand."
-  },
-  {
-    "name": "update_text_template",
-    "title": "Update a format",
-    "kind": "write",
-    "readOnly": false,
-    "destructive": false,
-    "description": "Changes a format; only the fields you pass change. `archived: true` hides it."
-  },
-  {
-    "name": "delete_text_template",
-    "title": "Delete a format",
-    "kind": "destructive",
-    "readOnly": false,
-    "destructive": true,
-    "description": "DESTRUCTIVE: deletes a format (drafts started from it keep their text). Ask the user before calling."
-  },
-  {
-    "name": "list_attribution_rules",
-    "title": "List creator-credit rules",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "The brand's \"posts like this must carry a credit\" rules and its mode (flag / push_down). In push_down mode publish refuses or holds a post missing a required credit — add `credits` with update_content first."
-  },
-  {
-    "name": "list_share_rules",
-    "title": "List share rules",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "The brand's share rules: \"when <account> publishes, reshare to <accounts> (or comment on it) after N minutes with text T\", each with its approval mode."
-  },
-  {
-    "name": "create_share_rule",
-    "title": "Create a share rule",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "Creates a rule that reshares (or comments on) every new post of the source accounts. Defaults to needs_approval: each fire waits for approve in act_on_publish_action. Only LinkedIn (native reshare) and X (quote own / retweet) really repost; other platforms get a link share. Confirm with the user first. Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "list_publish_actions",
-    "title": "List comments after publish and reshares",
-    "kind": "read",
-    "readOnly": true,
-    "destructive": false,
-    "description": "Pending, sent and failed comments-after-publish and reshares of the brand (filter by `status`, e.g. needs_approval or failed), with what each waits on."
-  },
-  {
-    "name": "act_on_publish_action",
-    "title": "Approve, reject, retry or cancel a reshare / comment",
-    "kind": "publish",
-    "readOnly": false,
-    "destructive": true,
-    "description": "approve lets a rule's reshare / comment go out at its time; retry re-sends a failed one (same idempotency key); reject / cancel stop it. Confirm with the user before approving. Needs the `publish` scope (or admin) on the Agency plan or higher."
-  },
-  {
-    "name": "add_post_comments",
-    "title": "Add comments after publish to a post",
-    "kind": "publish",
+    "name": "publish_post_update",
+    "title": "Edit a scheduled or published post",
     "readOnly": false,
     "destructive": true,
-    "description": "Schedules comments on a post, sent once after it is live on that platform and its tokens resolve ({{postUrl}}, {{parentPostUrl:<post id>}}, {{youtubeUrl:<post id>}}), optionally at sendAt. Confirm with the user first. Needs the `publish` scope (or admin) on the Agency plan or higher."
+    "description": "[PUBLISHES to social accounts · `publish` scope] Changes one post (`id`, PATCH /posts/{id}). mode \"content\": caption, per-platform text, first comments, platforms. mode \"time\": move it to `scheduledAt`. mode \"accounts\": move a platform to another connected account (`switchAccounts`, `dryRun` first). mode \"labels\": internal post and instance labels (never shown publicly). Confirm caption, time and account changes with the user: they change what goes live. Cancelling is publish_post_cancel (destructive, separate). More optional arguments, not listed: instanceLabels. Full description and schema: describe_tool {\"name\":\"publish_post_update\"}.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "content",
+            "time",
+            "accounts",
+            "labels"
+          ],
+          "description": "Which mode, e.g. \"content\"."
+        },
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\"."
+        },
+        "text": {
+          "type": "string",
+          "description": "e.g. \"Discover our new collection.\"."
+        },
+        "platformText": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "e.g. {}."
+        },
+        "labelMode": {
+          "type": "string",
+          "enum": [
+            "set",
+            "add"
+          ],
+          "description": "e.g. \"set\". Default set."
+        },
+        "firstComment": {
+          "type": "object",
+          "description": "e.g. {\"linkedin\":\"Example\"}. Fields: linkedin, facebook, instagram, threads, youtube."
+        },
+        "applyAutoFirstComment": {
+          "type": "boolean",
+          "description": "e.g. false."
+        },
+        "scheduledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Format: ISO 8601 with timezone; e.g.…"
+        },
+        "switchAccounts": {
+          "type": "object",
+          "description": "e.g. {}."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "description": "e.g. false."
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"instagram\"]."
+        },
+        "placeholderOverride": {
+          "type": "string",
+          "description": "e.g. \"Example\"."
+        },
+        "acknowledgeAds": {
+          "type": "boolean",
+          "description": "e.g. false."
+        },
+        "removePlatforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"Example\"]."
+        },
+        "labels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. [\"campaign:summer\"]."
+        }
+      },
+      "required": [
+        "mode",
+        "id"
+      ]
+    }
   },
   {
-    "name": "list_post_comments",
-    "title": "List a post's comments after publish",
-    "kind": "read",
+    "name": "content_get",
+    "title": "List or get content",
     "readOnly": true,
     "destructive": false,
-    "description": "A post's comments-after-publish and reshares, with status (waiting, needs_approval, sent, failed) and the resolved text."
+    "description": "[read-only] Without `id`: one page of content summaries (limit, cursor, fields). With `id`: the full item, live URLs included. One mode's full arguments: describe_tool with the original name (list_content, get_content). Replaces list_content, get_content (still callable for one release).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Integer, e.g. 20. Items per page (1-50, default 20)."
+        },
+        "includeArchived": {
+          "type": "boolean",
+          "default": false,
+          "description": "e.g. false. Whether to include archived items."
+        },
+        "brandId": {
+          "type": "string",
+          "description": "e.g. \"brandId_123\". A brand id from GET /api/v2/brands. Omitted: the key's brand (brand-bound key) or the owner's active brand."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque string, e.g. \"eyJvIjoyMH0\". The `nextCursor` of the previous page. Omit for the first page."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "String array, e.g. [\"id\", \"title\"]. Top-level item fields to return instead of the summary. Default summary: id, contentId, displayTitle, title, type, durationMs, createdAt, postState. For one item in full, use the matching get_ tool."
+        },
+        "id": {
+          "type": "string",
+          "description": "e.g. \"id_123\". Record identifier returned by the corresponding list or create tool; use a real ID."
+        }
+      },
+      "additionalProperties": false
+    }
   },
   {
-    "name": "list_frames",
-    "title": "List frames",
-    "kind": "read",
+    "name": "search_tools",
+    "title": "Search flayr tools",
     "readOnly": true,
     "destructive": false,
-    "description": "The brand's frames (borders, overlays, lower thirds, corner tags, quote-card frames, ribbons) plus the built-in flayr frames in the brand colors. Each has a `ref` to pass to apply_frame."
+    "description": "[read-only] Finds flayr tools that are not in this list (ads, video, campaigns, stores, …). Returns name, one-line purpose and the area (toolset) it is in. Then call the tool by name, or load its toolset with enable_toolset to get its full schema.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Words describing the task, e.g. \"boost a post\" or \"posting queue\"."
+        },
+        "toolset": {
+          "type": "string",
+          "enum": [
+            "core",
+            "account",
+            "brands",
+            "content",
+            "publish",
+            "approvals",
+            "campaigns",
+            "analytics",
+            "ads",
+            "ads_setup",
+            "leads",
+            "stores",
+            "character",
+            "voice",
+            "video",
+            "automations",
+            "admin",
+            "publishing",
+            "studio",
+            "ops",
+            "insights"
+          ],
+          "description": "Only search this toolset, e.g. \"ads\". One of: core, account, brands, content, publish, approvals, campaigns, analytics, ads, ads_setup, leads, stores, character, voice, video, automations, admin. Older names (publishing, studio, ops, insights) still work."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Results to return (1-25), e.g. 10. Default 10."
+        }
+      }
+    }
   },
   {
-    "name": "get_frame",
-    "title": "Get a frame",
-    "kind": "read",
+    "name": "enable_toolset",
+    "title": "Load a toolset",
     "readOnly": true,
     "destructive": false,
-    "description": "One library frame with its sizes and content areas."
+    "description": "[read-only] Returns the full definitions (description and input schema) of every tool in one toolset, so you can call them. Call them by name, or through call_tool if your client only calls listed tools. To list a toolset on every connection, add ?toolsets=core,<name> to the MCP URL.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "core",
+            "account",
+            "brands",
+            "content",
+            "publish",
+            "approvals",
+            "campaigns",
+            "analytics",
+            "ads",
+            "ads_setup",
+            "leads",
+            "stores",
+            "character",
+            "voice",
+            "video",
+            "automations",
+            "admin",
+            "publishing",
+            "studio",
+            "ops",
+            "insights"
+          ],
+          "description": "The toolset, e.g. \"ads\". One of: core, account, brands, content, publish, approvals, campaigns, analytics, ads, ads_setup, leads, stores, character, voice, video, automations, admin. Older names (publishing, studio, ops, insights) still work."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
   },
   {
-    "name": "create_frame",
-    "title": "Add a frame to the library",
-    "kind": "write",
+    "name": "call_tool",
+    "title": "Call a flayr tool by name",
     "readOnly": false,
-    "destructive": false,
-    "description": "Copy a flayr frame into the brand library (`defaultKey`, optional colors/texts), or add uploaded PNG/SVG art (upload_media first; `variants` of storageIds, the content area is detected from transparency)."
+    "destructive": true,
+    "description": "Runs any flayr tool, listed or not, with the same scopes, plan checks and confirmations as calling it directly. The inner tool's own risk applies: confirm PUBLISHES or DESTRUCTIVE tools with the user first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The tool name from search_tools or enable_toolset, e.g. \"ads_campaigns_list\"."
+        },
+        "arguments": {
+          "type": "object",
+          "description": "The tool's arguments as an object, e.g. {\"brandId\": \"b_123\"}. Omit for none."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
   },
   {
-    "name": "apply_frame",
-    "title": "Frame an image",
-    "kind": "write",
-    "readOnly": false,
-    "destructive": false,
-    "description": "Draws a frame over an image and returns a new image URL (the original is untouched). Use the URL in create_content, or pass contentId + platform so that post publishes the framed image on that platform. Free by default; the same inputs again are free."
-  },
-  {
-    "name": "get_frame_settings",
-    "title": "Get auto-frame settings",
-    "kind": "read",
+    "name": "describe_tool",
+    "title": "Describe a flayr tool",
     "readOnly": true,
     "destructive": false,
-    "description": "Which frame each platform's images get automatically when a post is published or scheduled."
-  },
-  {
-    "name": "update_frame_settings",
-    "title": "Set auto-frame for a platform",
-    "kind": "write",
-    "readOnly": false,
-    "destructive": false,
-    "description": "Frame every image posted to a platform automatically (frameRef), or stop (frameRef null). Applies to posts published or scheduled from now on. Confirm with the user first."
+    "description": "[read-only] Returns one tool's full description and input schema. Some listed tools are shortened to save tokens: they end with \"Full description and schema: describe_tool\". Every argument in the full schema is accepted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The tool name, e.g. \"publish\"."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
   }
 ]
