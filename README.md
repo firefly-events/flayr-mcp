@@ -9,7 +9,7 @@ flayr is a one stop shop for a business's social content. Its remote MCP server 
 - **Reference:** https://flayr.social/llms.txt · API docs https://flayr.social/docs
 - **Privacy:** https://flayr.social/privacy · **Terms:** https://flayr.social/terms · **Help:** https://flayr.social/help
 
-There is nothing to install or run locally. This repository holds the listing metadata the MCP directories read (`server.json` for the official MCP Registry, `gemini-extension.json` for Gemini CLI, `llms-install.md` for Cline, `docker/` for the Docker MCP Catalog).
+The server needs nothing installed or run locally. This repository holds the listing metadata the MCP directories read (`server.json` for the official MCP Registry, `gemini-extension.json` for Gemini CLI, `llms-install.md` for Cline, `docker/` for the Docker MCP Catalog) and optional agent skills (`skills/`, packaged as a Claude Code plugin in `.claude-plugin/`). The server itself, its tools and all checks run in flayr; none of that code lives here.
 
 ## Store-specific endpoints
 
@@ -105,6 +105,23 @@ Add a custom MCP connector with URL `https://flayr.social/api/mcp`. If the app a
 2. "Draft a LinkedIn post about Friday's event for <brand>." → `create_content` (a draft; nothing is posted)
 3. "Schedule it for 9 a.m. tomorrow." → the assistant confirms, then `publish` with `scheduledAt`
 4. "What's scheduled this week?" → `list_content`
+
+## Skills
+
+### /brag-to-flayr
+
+[`skills/brag-to-flayr`](skills/brag-to-flayr/SKILL.md) takes a launch video you rendered on your machine with [brag](https://github.com/latent-spaces/brag) (`/brag` or `/brag-slim`) and brings it into flayr as Library drafts, plus a campaign draft if you ask for one. It checks the local MP4s, share copy and music credits first, uploads with the flayr media tools, imports with `video_brag_import` (0 Embers, no re-render) and gives you the Library and campaign links. Nothing is scheduled or published. Music credits (title, author, license, changes) are kept in every caption; see [NOTICE.md](skills/brag-to-flayr/NOTICE.md).
+
+Install in Claude Code (needs the flayr MCP server connected with the full endpoint `https://flayr.social/api/mcp`, as above):
+
+```bash
+/plugin marketplace add firefly-events/flayr-mcp
+/plugin install flayr@flayr
+```
+
+Other agents: copy `skills/brag-to-flayr/` into the agent's skills folder (for example `~/.claude/skills/` or `.claude/skills/`). The checker needs Node 18 or newer and makes no network calls; run `node skills/brag-to-flayr/scripts/brag-to-flayr.mjs inspect` in the folder that holds `brag-output/`.
+
+Availability: `video_brag_import` ships with flayr's brag release. Until that release reaches production it is on flayr's staging server only, and the skill tells you when your server doesn't offer it. Newer servers also rename some tools (`whoami` → `account_get`, `list_brands` → `brands_list`, `upload_media` → `content_media_upload`, `get_job_status` → `content_job_get`); the old names keep working for a release, and the skill accepts both.
 
 ## Plans
 
