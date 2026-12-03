@@ -112,7 +112,7 @@ Add a custom MCP connector with URL `https://flayr.social/api/mcp`. If the app a
 
 [`skills/brag-to-flayr`](skills/brag-to-flayr/SKILL.md) takes a launch video you rendered on your machine with [brag](https://github.com/latent-spaces/brag) (`/brag` or `/brag-slim`) and brings it into flayr as Library drafts, plus a campaign draft if you ask for one. It checks the local MP4s, share copy and music credits first, uploads with the flayr media tools, imports with `video_brag_import` (0 Embers, no re-render) and gives you the Library and campaign links. Nothing is scheduled or published. Music credits (title, author, license, changes) are kept in every caption; see [NOTICE.md](skills/brag-to-flayr/NOTICE.md).
 
-Install in Claude Code (needs the flayr MCP server connected with the full endpoint `https://flayr.social/api/mcp`, as above):
+Install in Claude Code (needs the flayr MCP server connected with the full endpoint `https://flayr.social/api/mcp`, as above; `https://flayr.social/api/mcp?toolsets=video,content` loads the brag and job tools up front):
 
 ```bash
 /plugin marketplace add firefly-events/flayr-mcp

@@ -11,7 +11,7 @@ All server logic (upload checks, license checks, the campaign builder) lives in 
 
 ## Before you start
 
-- **flayr MCP server, full endpoint.** The import tool is an AI-media tool, so it is only on the bare endpoint `https://flayr.social/api/mcp` (optionally `?toolsets=video`), not on the store endpoints (`/api/mcp/claude`, `/api/mcp/openai`, …). Sign in with OAuth or a flayr API key; see the repo README. Pro plan or higher.
+- **flayr MCP server, full endpoint.** The import tool is an AI-media tool, so it is only on the bare endpoint `https://flayr.social/api/mcp` (best: `https://flayr.social/api/mcp?toolsets=video,content`), not on the store endpoints (`/api/mcp/claude`, `/api/mcp/openai`, …). Sign in with OAuth or a flayr API key; see the repo README. Pro plan or higher.
 - **Brag import must be live on the account's flayr environment.** `video_brag_import` ships with flayr's brag release (FFE-2259). Until it reaches production it exists only on staging; a server without it answers "unknown tool" or 503 `release_disabled`. Say so plainly; don't fake the result.
 - **Run from the project folder that holds the brag output** (`brag-output/` or `brag-output-<timestamp>/`). Set `S=<path to this skill>/scripts/brag-to-flayr.mjs`.
 
@@ -51,7 +51,7 @@ Show the user the formats found, the caption and the credit line.
 
 - `account_get` (older servers: `whoami`) confirms the sign-in, plan and which brands the connection can reach.
 - `brands_list` (older: `list_brands`). Use the brand the user names. If the connection is limited to one brand (OAuth brand pick or a brand-scoped key), use that one. If the user's brand is not in the list, stop: the key or sign-in does not cover it. Don't pick another brand.
-- Load the brag tools: call `search_tools` with "brag import", then `enable_toolset` with `video` (or connect with `?toolsets=video`). If `video_brag_import` is not offered, stop and tell the user brag import is not available on their flayr server yet.
+- Load the tools: `video_brag_import` is in the `video` toolset and `content_job_get` / the large-upload tools are in the `content` toolset. Either connect with `?toolsets=video,content`, or call `enable_toolset` with `{"name": "video"}` and then `{"name": "content"}` (`search_tools` with "brag import" finds them too). If `video_brag_import` is not offered, stop and tell the user brag import is not available on their flayr server yet.
 
 A 401 means sign in again. A 402 means the plan is too low. A 403 means the key lacks the `write` scope, the brand is out of reach, or the brag feature is off for the account. Report it as is; never retry a 403 with another brand.
 
