@@ -1,0 +1,155 @@
+{
+  "schemaVersion": "brag-import-v1",
+  "idempotencyKey": "brag-700a47cb0238bbf34ec082202ae3d24769c3c319",
+  "brandId": "brand_example_id",
+  "media": [
+    {
+      "format": "vertical",
+      "mediaId": "kg200000000000000000000000000002",
+      "posterMediaId": "kg200000000000000000000000000003"
+    },
+    {
+      "format": "landscape",
+      "mediaId": "kg200000000000000000000000000001"
+    }
+  ],
+  "facts": {
+    "schemaVersion": "brag-facts-v1",
+    "facts": [
+      {
+        "id": "what-1",
+        "kind": "what",
+        "text": "Horse Tinder is a dating app for horses that matches them by pasture proximity and hay preferences.",
+        "evidence": [
+          {
+            "fileOrUrl": "brag-output-vertical/brag-plan.md",
+            "excerpt": "Horse Tinder is a dating app for horses that matches them by pasture proximity and hay preferences. It is earnest about it."
+          },
+          {
+            "fileOrUrl": "https://creativecommons.org/licenses/by/4.0/",
+            "excerpt": "Music: \"Happy Beats / Business Moves Vol. 11\" by Sascha Ende, ende.app (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/; trimmed, faded, mixed)"
+          }
+        ]
+      },
+      {
+        "id": "feature-1",
+        "kind": "feature",
+        "text": "Profile cards show hay preferences and stable distance",
+        "evidence": [
+          {
+            "fileOrUrl": "brag-output-vertical/brag-plan.md",
+            "excerpt": "Profile cards show hay preferences and stable distance"
+          }
+        ]
+      },
+      {
+        "id": "feature-2",
+        "kind": "feature",
+        "text": "Matches are filtered by a 5 mile pasture radius",
+        "evidence": [
+          {
+            "fileOrUrl": "brag-output-vertical/brag-plan.md",
+            "excerpt": "Matches are filtered by a 5 mile pasture radius"
+          }
+        ]
+      },
+      {
+        "id": "feature-3",
+        "kind": "feature",
+        "text": "Verified neigh-bors get a badge",
+        "evidence": [
+          {
+            "fileOrUrl": "brag-output-vertical/brag-plan.md",
+            "excerpt": "Verified neigh-bors get a badge"
+          }
+        ]
+      },
+      {
+        "id": "differentiator-1",
+        "kind": "differentiator",
+        "text": "A real dating app, built for the wrong species.",
+        "evidence": [
+          {
+            "fileOrUrl": "brag-output-vertical/brag-plan.md",
+            "excerpt": "A real dating app, built for the wrong species."
+          }
+        ]
+      },
+      {
+        "id": "cta-1",
+        "kind": "cta",
+        "text": "Find your herd at horsetinder.example.",
+        "evidence": [
+          {
+            "fileOrUrl": "brag-output-vertical/brag-plan.md",
+            "excerpt": "Find your herd at horsetinder.example."
+          }
+        ]
+      }
+    ]
+  },
+  "shareCopy": {
+    "schemaVersion": "brag-share-copy-v1",
+    "caption": "Horse Tinder matches horses within a 5 mile pasture radius. Swipe right on your herd.\n\nMusic: Sascha Ende, ende.app (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/; trimmed, faded, mixed)",
+    "factIds": [
+      "what-1",
+      "feature-1",
+      "feature-2",
+      "feature-3",
+      "differentiator-1",
+      "cta-1"
+    ],
+    "perNetwork": {
+      "linkedin": "Horse Tinder matches horses within a 5 mile pasture radius. Swipe right on your herd.",
+      "instagram": "Horse Tinder matches horses within a 5 mile pasture radius. Swipe right on your herd."
+    }
+  },
+  "story": {
+    "hook": "A horse swipes right.",
+    "angle": "A real dating app, built for the wrong species."
+  },
+  "provenance": {
+    "generator": "brag",
+    "renderedAt": 1796200000000,
+    "upstreamCommit": "06379432a9243c951dfcc051153be18d2d261044"
+  },
+  "audioManifest": {
+    "tracks": [
+      {
+        "kind": "music",
+        "assetId": "brag-music-ende-hbbm-vol-11",
+        "sha256": "364a546834db4c0c2e3b3240eb6df03e98b7362230154b04c5c614442f6660d7",
+        "title": "Happy Beats / Business Moves Vol. 11",
+        "author": "Sascha Ende",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "modified": true,
+        "modifications": [
+          "trimmed",
+          "faded",
+          "mixed"
+        ],
+        "attribution": "Music: \"Happy Beats / Business Moves Vol. 11\" by Sascha Ende, ende.app (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/; trimmed, faded, mixed)"
+      },
+      {
+        "kind": "sfx",
+        "assetId": "brag-sfx-interface/click_001.ogg",
+        "sha256": "ccfb7fa0cccdd9faec0eb16033c732b1e308d139d80f799161495d58f7adcdb9",
+        "title": "click_001.ogg",
+        "author": "Kenney",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "modified": false
+      }
+    ]
+  },
+  "campaign": {
+    "startDate": "2026-12-10",
+    "endDate": "2026-12-24",
+    "timezone": "America/New_York",
+    "networks": [
+      "linkedin",
+      "instagram"
+    ]
+  }
+}

@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, resolve, relative, sep } from 'node:path';
 import { probeMp4 } from './mp4.mjs';
 import { BRAG_UPSTREAM, BRAG_MUSIC_CREDIT, CC0_URL, creditLines, musicBySha, sfxPack } from './inventory.mjs';
-import { FORMATS, FRAMES, NETWORK_FORMATS, formatForNetwork, formatOfFrame, numbersIn, sentenceCount, videoProblem, BANNED_PHRASES } from './contract.mjs';
+import { FORMATS, FRAMES, NETWORK_FORMATS, formatForNetwork, formatOfFrame, numbersIn, sentenceCount, videoProblem, BANNED_PHRASES, audioTrackProblem } from './contract.mjs';
 
 /** Paths the skill refuses to read or upload, whatever the user asks. */
 const SECRET_PATH_RE = /(^|[\\/])(\.env(\.[^\\/]*)?|\.npmrc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)[^\\/]*|[^\\/]*\.(pem|key|p12|pfx)|secrets?|credentials?|service-account[^\\/]*\.json)([\\/]|$)/i;
@@ -242,6 +242,12 @@ export function inspect(opts = {}) {
     if (anyAudio && audio.music.length) problem('music_declared_none', 'You declared no music, but the render folder holds a music file.', 'Re-render silent with `/brag --no-music`, or declare the track with --music-* flags.');
   } else if (declared) {
     musicTrack = { kind: 'music', ...declared };
+    const why = audioTrackProblem(musicTrack);
+    if (why) {
+      problem('music_credit_missing', `The declared music cannot be credited: ${why}.`,
+        'For CC BY music pass --music-author and --music-license-url (and --music-title if known); use --music-license user-provided only for audio you own or made. Or re-render silent (`/brag --no-music`).');
+      musicTrack = null;
+    }
   } else if (audio.music.length > 1) {
     problem('music_ambiguous', `The render folder holds ${audio.music.length} music files; Flayr credits one music bed.`, 'Remove the unused files from composition/assets/music/ (or pass --music-file), then run again.');
   } else if (audio.music.length === 1) {
