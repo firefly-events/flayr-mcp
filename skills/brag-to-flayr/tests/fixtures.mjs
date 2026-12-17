@@ -19,20 +19,26 @@ function tkhd(width, height) {
   // v0: flags(4) ctime mtime trackId reserved duration(4 each) reserved(8) layer/alt(4) volume/res(4) matrix(36) w h
   return box('tkhd', u32(0, 0, 0, 1, 0, 0), Buffer.alloc(8), Buffer.alloc(8), Buffer.alloc(36), u32(width * 65536, height * 65536));
 }
-function trak(handler, codec, width = 0, height = 0, timescale = 1000, duration = 0) {
+function trak(handler, codec, width = 0, height = 0, timescale = 1000, duration = 0, chunkOffset = 0, samples = 1) {
   const stsd = box('stsd', u32(0, 1), box(codec, Buffer.alloc(16)));
+  // stsz: version/flags, sample_size, sample_count (+ one size per sample when sample_size is 0)
+  const stsz = box('stsz', u32(0, 16, samples));
+  // stco: version/flags, entry_count, then the chunk offsets
+  const stco = samples ? box('stco', u32(0, 1, chunkOffset)) : box('stco', u32(0, 0));
   return box('trak',
     tkhd(width, height),
     box('mdia',
       box('mdhd', u32(0, 0, 0, timescale, duration), Buffer.alloc(4)),
       box('hdlr', u32(0, 0), Buffer.from(handler, 'latin1'), Buffer.alloc(12), Buffer.from('h\0')),
-      box('minf', box('stbl', stsd))));
+      box('minf', box('stbl', stsd, stsz, stco))));
 }
 
 /** An MP4 with an H.264 (or other) video track, optional AAC audio, and a small mdat. */
-export function mp4({ width = 1920, height = 1080, durationMs = 20000, codec = 'avc1', audio = true, noMoov = false, salt = '' } = {}) {
+export function mp4({ width = 1920, height = 1080, durationMs = 20000, codec = 'avc1', audio = true, noMoov = false, salt = '', samples = 1 } = {}) {
   const ftyp = box('ftyp', Buffer.from('isom'), u32(512), Buffer.from('isomavc1'));
-  const moov = box('moov', mvhd(1000, durationMs), trak('vide', codec, width, height, 1000, durationMs), ...(audio ? [trak('soun', 'mp4a', 0, 0, 48000, durationMs * 48)] : []));
+  // The moov size doesn't depend on the offset value, so build it once to find where mdat starts.
+  const moovAt = (offset) => box('moov', mvhd(1000, durationMs), trak('vide', codec, width, height, 1000, durationMs, offset, samples), ...(audio ? [trak('soun', 'mp4a', 0, 0, 48000, durationMs * 48, offset, samples)] : []));
+  const moov = moovAt(ftyp.length + moovAt(0).length + 8);
   const mdat = box('mdat', Buffer.from(`media-${width}x${height}-${salt}`.padEnd(64, '.')));
   return Buffer.concat(noMoov ? [ftyp, mdat] : [ftyp, moov, mdat]);
 }

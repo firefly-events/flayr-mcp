@@ -65,10 +65,38 @@ function find(buf, box, type) {
 }
 
 function readDuration(buf, box) {
-  // mvhd / mdhd: version(1) flags(3), then v0: ctime(4) mtime(4) timescale(4) duration(4); v1: 8,8,4,8
+  // mvhd / mdhd: version(1) flags(3), then v0: ctime(4) mtime(4) timescale(4) duration(4); v1: 8,8,4,8.
+  // Every read stays inside the declared box, so a short box can't borrow the next box's bytes.
+  if (box.body + 1 > box.end) return null;
   const v = buf.readUInt8(box.body);
-  if (v === 1) return { timescale: buf.readUInt32BE(box.body + 20), duration: Number(buf.readBigUInt64BE(box.body + 24)) };
+  if (v === 1) {
+    if (box.body + 32 > box.end) return null;
+    return { timescale: buf.readUInt32BE(box.body + 20), duration: Number(buf.readBigUInt64BE(box.body + 24)) };
+  }
+  if (box.body + 20 > box.end) return null;
   return { timescale: buf.readUInt32BE(box.body + 12), duration: buf.readUInt32BE(box.body + 16) };
+}
+
+/** Sample count from stsz (or stz2), or null when neither table is readable. */
+function sampleCount(buf, stbl) {
+  const stsz = find(buf, stbl, 'stsz') ?? find(buf, stbl, 'stz2');
+  if (!stsz || stsz.body + 12 > stsz.end) return null;
+  return buf.readUInt32BE(stsz.body + 8);
+}
+
+/** Chunk offsets from stco (32-bit) or co64 (64-bit), or null when neither table is readable. */
+function chunkOffsets(buf, stbl) {
+  const co = find(buf, stbl, 'stco') ?? find(buf, stbl, 'co64');
+  if (!co || co.body + 8 > co.end) return null;
+  const n = buf.readUInt32BE(co.body + 4);
+  const width = co.type === 'co64' ? 8 : 4;
+  if (co.body + 8 + n * width > co.end) return null;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const at = co.body + 8 + i * width;
+    out.push(width === 8 ? Number(buf.readBigUInt64BE(at)) : buf.readUInt32BE(at));
+  }
+  return out;
 }
 
 function readTkhdSize(buf, box) {
@@ -99,13 +127,15 @@ export function probeMp4(path) {
     if (!moovBox) return { ok: false, error: 'no moov box (render did not finish, or the file is a fragment)' };
     if (moovBox.truncated) return { ok: false, error: 'moov box is truncated (incomplete file)' };
     if (moovBox.size > 64 * 1024 * 1024) return { ok: false, error: 'moov box is implausibly large' };
-    if (!boxes.some((b) => b.type === 'mdat' && !b.truncated)) return { ok: false, error: 'no complete mdat box (media data missing or truncated)' };
+    const mdats = boxes.filter((b) => b.type === 'mdat' && !b.truncated);
+    if (mdats.length === 0) return { ok: false, error: 'no complete mdat box (media data missing or truncated)' };
     const buf = readAt(fd, moovBox.start, moovBox.size);
     const moov = { type: 'moov', start: 0, body: moovBox.headerSize, end: buf.length };
 
     const mvhd = find(buf, moov, 'mvhd');
     if (!mvhd) return { ok: false, error: 'no mvhd box' };
     const mv = readDuration(buf, mvhd);
+    if (!mv) return { ok: false, error: 'mvhd box is too short' };
     let durationMs = mv.timescale > 0 ? Math.round((mv.duration / mv.timescale) * 1000) : 0;
 
     let video = null;
@@ -126,9 +156,16 @@ export function probeMp4(path) {
       if (handler === 'vide' && !video) {
         const size = tkhd ? readTkhdSize(buf, tkhd) : { width: 0, height: 0 };
         video = { codec, ...size };
+        // A sample description alone is not a playable video: the track must list samples
+        // whose chunks start inside a complete media data box.
+        const samples = stbl ? sampleCount(buf, stbl) : null;
+        const offsets = stbl ? chunkOffsets(buf, stbl) : null;
+        if (!samples || !offsets || offsets.length === 0) return { ok: false, error: 'video track has no samples (no playable frames)' };
+        const inMdat = (o) => mdats.some((m) => o >= m.start + m.headerSize && o < m.start + m.size);
+        if (!offsets.every(inMdat)) return { ok: false, error: 'video samples point outside the media data (incomplete or corrupt file)' };
         if (mdhd && durationMs === 0) {
           const md = readDuration(buf, mdhd);
-          if (md.timescale > 0) durationMs = Math.round((md.duration / md.timescale) * 1000);
+          if (md && md.timescale > 0) durationMs = Math.round((md.duration / md.timescale) * 1000);
         }
       } else if (handler === 'soun') {
         hasAudio = true;
