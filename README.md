@@ -119,7 +119,13 @@ Install in Claude Code (needs the flayr MCP server connected with the full endpo
 /plugin install flayr@flayr
 ```
 
-Other agents: copy `skills/brag-to-flayr/` into the agent's skills folder (for example `~/.claude/skills/` or `.claude/skills/`). The checker needs Node 18 or newer and makes no network calls; run `node skills/brag-to-flayr/scripts/brag-to-flayr.mjs inspect` in the folder that holds `brag-output/`.
+Installed as the plugin, the skill is namespaced: run it as `/flayr:brag-to-flayr`.
+
+Other agents: copy `skills/brag-to-flayr/` into the agent's skills folder (for example `~/.claude/skills/` or `.claude/skills/`); installed that way it runs as `/brag-to-flayr`. The checker needs Node 18 or newer and makes no network calls. Run it from the folder that holds `brag-output/`, pointing at where the skill was installed:
+
+```bash
+node ~/.claude/skills/brag-to-flayr/scripts/brag-to-flayr.mjs inspect
+```
 
 Availability: `video_brag_import` ships with flayr's brag release. Until that release reaches production it is on flayr's staging server only, and the skill tells you when your server doesn't offer it. Newer servers also rename some tools (`whoami` → `account_get`, `list_brands` → `brands_list`, `upload_media` → `content_media_upload`, `get_job_status` → `content_job_get`); the old names keep working for a release, and the skill accepts both.
 

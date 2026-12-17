@@ -63,16 +63,18 @@ Importing is free: `video_brag_import` charges **0 Embers** and renders nothing 
 
 For each format the checker found (and its poster, if any):
 
-1. `content_media_upload` (older: `upload_media`) with the brand and `contentType` `video/mp4` (`image/jpeg` for the poster) returns a single-use `uploadUrl`.
-2. Send the raw bytes, no auth header:
+1. Take the file's sha256 **before** uploading: it is in `node "$S" inspect --json` (`outputs.<format>.sha256`, `posterSha256`), or run `node "$S" hash brag-output/brag.mp4`.
+2. `content_media_upload` (older: `upload_media`) with the brand and `contentType` `video/mp4` (`image/jpeg` for the poster) returns a single-use `uploadUrl`.
+3. Send the raw bytes, no auth header:
    ```bash
    curl -sS -X POST -H "Content-Type: video/mp4" --data-binary @brag-output/brag.mp4 "$UPLOAD_URL"
    ```
    The JSON answer has `storageId`. Files over 60 MB use `content_media_upload_large_start` / `content_media_upload_large_finish`. A 413 means the account's storage is full.
-3. Remember it at once so a retry never uploads twice:
+4. Remember it at once so a retry never uploads twice, with the hash from step 1:
    ```bash
-   node "$S" remember --brand <brandId> --upload brag-output/brag.mp4=<storageId>
+   node "$S" remember --brand <brandId> --upload brag-output/brag.mp4=<storageId>@<sha256>
    ```
+   If the file changed since you hashed it (a re-render), `remember` refuses and records nothing: run `inspect` again and upload the current file.
 
 Run `node "$S" state --brand <brandId>` first: files already remembered (same sha256) are not uploaded again. State lives in `./.brag-to-flayr/state.json` (git-ignored, holds only ids, never keys).
 
@@ -84,7 +86,7 @@ node "$S" body --brand <brandId> \
   --out .brag-to-flayr/import.json
 ```
 
-This assembles the `brag-import-v1` body from the inspection and the remembered uploads, derives a stable `idempotencyKey` (brand + video hashes + campaign), and runs the same checks flayr applies (fact grounding, caption length, banned phrases, network formats, audio licenses). Fix anything it prints. Campaign length is at most 90 days. If it prints `NOTE: this exact import was already submitted as job …`, skip to step 6 with that job.
+This assembles the `brag-import-v1` body from the inspection and the remembered uploads, derives a stable `idempotencyKey` (brand + video and poster hashes + facts, share copy, story, audio manifest, provenance + campaign; corrected copy gives a new key, a retry of the same draft the same key), and runs the same checks flayr applies (fact grounding, caption length, banned phrases, network formats, audio licenses). Fix anything it prints. Campaign length is at most 90 days. If it prints `NOTE: this exact import was already submitted as job …`, skip to step 6 with that job.
 
 Call `video_brag_import` with the file's JSON as the body. Then remember the job:
 
@@ -124,7 +126,7 @@ flayr re-checks every track against its own inventory and refuses (422) anything
 
 ## Files
 
-- `scripts/brag-to-flayr.mjs`: the CLI (`inspect`, `body`, `validate`, `remember`, `state`).
+- `scripts/brag-to-flayr.mjs`: the CLI (`inspect`, `body`, `validate`, `hash`, `remember`, `state`).
 - `scripts/lib/`: MP4 probe, flayr's audio inventory mirror, `brag-import-v1` checks.
 - `examples/import-body.example.json`: a complete body (fake ids, no keys). `examples/audio-manifest.*.json`: music and silent manifests.
 - `tests/`: `node --test skills/brag-to-flayr/tests/*.test.mjs`.
