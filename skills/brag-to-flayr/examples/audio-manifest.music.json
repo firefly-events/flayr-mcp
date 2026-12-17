@@ -1,0 +1,30 @@
+{
+  "tracks": [
+    {
+      "kind": "music",
+      "assetId": "brag-music-ende-hbbm-vol-11",
+      "sha256": "364a546834db4c0c2e3b3240eb6df03e98b7362230154b04c5c614442f6660d7",
+      "title": "Happy Beats / Business Moves Vol. 11",
+      "author": "Sascha Ende",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "modified": true,
+      "modifications": [
+        "trimmed",
+        "faded",
+        "mixed"
+      ],
+      "attribution": "Music: \"Happy Beats / Business Moves Vol. 11\" by Sascha Ende, ende.app (CC BY 4.0 https://creativecommons.org/licenses/by/4.0/; trimmed, faded, mixed)"
+    },
+    {
+      "kind": "sfx",
+      "assetId": "brag-sfx-interface/click_001.ogg",
+      "sha256": "ccfb7fa0cccdd9faec0eb16033c732b1e308d139d80f799161495d58f7adcdb9",
+      "title": "click_001.ogg",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "modified": false
+    }
+  ]
+}

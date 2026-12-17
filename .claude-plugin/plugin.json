@@ -1,0 +1,21 @@
+{
+  "name": "flayr",
+  "description": "Skills for the flayr MCP server. Ships /brag-to-flayr: bring a launch video you rendered with brag into flayr as Library and campaign drafts.",
+  "version": "0.1.0",
+  "icon": "logo/flayr-512.png",
+  "author": {
+    "name": "Firefly Events Inc",
+    "url": "https://flayr.social"
+  },
+  "license": "MIT",
+  "homepage": "https://flayr.social",
+  "repository": "https://github.com/firefly-events/flayr-mcp",
+  "keywords": [
+    "flayr",
+    "mcp",
+    "social media",
+    "brag",
+    "video",
+    "skill"
+  ]
+}

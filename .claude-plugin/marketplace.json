@@ -1,0 +1,15 @@
+{
+  "name": "flayr",
+  "description": "flayr skills for Claude Code.",
+  "owner": {
+    "name": "Firefly Events Inc",
+    "url": "https://flayr.social"
+  },
+  "plugins": [
+    {
+      "name": "flayr",
+      "source": "./",
+      "description": "Includes /brag-to-flayr: import a local brag video into flayr as drafts. Needs the flayr MCP server (https://flayr.social/api/mcp)."
+    }
+  ]
+}
