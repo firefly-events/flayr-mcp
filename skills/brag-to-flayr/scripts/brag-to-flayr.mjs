@@ -24,7 +24,6 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, s
 import { dirname, join, resolve } from 'node:path';
 import { inspect, isSecretPath, realTarget, secretInText, sha256File } from './lib/inspect.mjs';
 import { validateImportBody, IMPORT_SCHEMA, formatForNetwork } from './lib/contract.mjs';
-import { BRAG_UPSTREAM } from './lib/inventory.mjs';
 
 const STATE_DIR = '.brag-to-flayr';
 
@@ -231,11 +230,10 @@ export function buildBody(args, cwd) {
     facts: result.draft.facts,
     shareCopy,
     ...(result.draft.story && Object.keys(result.draft.story).length ? { story: result.draft.story } : {}),
-    provenance: { ...result.draft.provenance, upstreamCommit: result.draft.provenance.upstreamCommit ?? (result.draft.provenance.generator === 'brag' ? BRAG_UPSTREAM.commit : undefined) },
+    provenance: result.draft.provenance,
     audioManifest: result.draft.audioManifest,
     ...(campaign ? { campaign } : {}),
   };
-  if (body.provenance.upstreamCommit === undefined) delete body.provenance.upstreamCommit;
   if (!brandId) problems.push({ code: 'no_brand', message: 'No brand given.', fix: 'Pick the brand with brands_list and pass --brand <brandId>.' });
   if (secretInText(JSON.stringify(body))) problems.push({ code: 'secret_in_body', message: 'The import body contains something that looks like an API key or token.', fix: 'Remove it from share-copy.txt / brag-plan.md. Nothing was sent.' });
   const issues = media.length ? validateImportBody(body) : [];

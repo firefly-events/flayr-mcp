@@ -54,6 +54,31 @@ export function realTarget(path, root) {
   return real;
 }
 
+const fingerprint = (p) => {
+  const st = statSync(p, { bigint: true });
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+};
+
+/**
+ * Probe and hash the video (and hash its poster) as one version: the file's identity, size and
+ * change times must be the same before and after every read, or the reads are repeated. Covers a
+ * file swapped under the same name and a file rewritten in place. Null if it never settles.
+ */
+export function stableSnapshot(video, poster, tries = 3) {
+  for (let i = 0; i < tries; i++) {
+    const before = [fingerprint(video), poster ? fingerprint(poster) : ''];
+    const probe = probeMp4(video);
+    const sha256 = sha256File(video);
+    const posterSha256 = poster ? sha256File(poster) : null;
+    const after = [fingerprint(video), poster ? fingerprint(poster) : ''];
+    if (before[0] === after[0] && before[1] === after[1]) {
+      const st = statSync(video);
+      return { probe, sha256, posterSha256, size: st.size, mtimeMs: Math.round(st.mtimeMs) };
+    }
+  }
+  return null;
+}
+
 function safeRead(path, root) {
   return readFileSync(realTarget(path, root), 'utf8');
 }
@@ -189,7 +214,12 @@ export function inspect(opts = {}) {
       continue;
     }
     const realVideo = realTarget(video, dir);
-    const probe = probeMp4(realVideo);
+    const snap = stableSnapshot(realVideo, existsSync(join(dir, 'brag.jpg')) ? realTarget(join(dir, 'brag.jpg'), dir) : null);
+    if (!snap) {
+      folderProblems.push(problem('video_changing', `${rel(cwd, video)} kept changing while it was being checked.`, 'Wait for the render (or copy) to finish, then run again.'));
+      continue;
+    }
+    const probe = snap.probe;
     const format = probe.ok && probe.video ? formatOfFrame(probe.video.width, probe.video.height) : null;
     const planFormat = existsSync(join(dir, 'brag-plan.md')) ? planSections(safeRead(join(dir, 'brag-plan.md'), dir)).__format : undefined;
     const declared = format ?? planFormat;
@@ -204,17 +234,16 @@ export function inspect(opts = {}) {
       continue;
     }
     const poster = join(dir, 'brag.jpg');
-    const realPoster = existsSync(poster) ? realTarget(poster, dir) : null;
     outputs[format] = {
       dir,
       video,
-      sha256: sha256File(realVideo),
-      sizeBytes: statSync(realVideo).size,
+      sha256: snap.sha256,
+      sizeBytes: snap.size,
       durationMs: probe.durationMs,
       hasAudio: probe.hasAudio,
-      poster: realPoster ? poster : null,
-      posterSha256: realPoster ? sha256File(realPoster) : null,
-      renderedAt: Math.round(statSync(realVideo).mtimeMs),
+      poster: snap.posterSha256 ? poster : null,
+      posterSha256: snap.posterSha256,
+      renderedAt: snap.mtimeMs,
     };
   }
 
@@ -355,6 +384,17 @@ export function inspect(opts = {}) {
   }
 
   const sourceUrl = opts.sourceUrl;
+  const generator = opts.generator ?? (existsSync(join(primary.dir, 'composition')) ? 'brag' : 'brag-slim');
+  const upstreamCommit = opts.upstreamCommit ?? (generator === 'brag' ? BRAG_UPSTREAM.commit : undefined);
+  // Values typed on the command line reach the credit, caption and provenance: a credential-shaped
+  // one blocks like a credential in the share copy, and is never repeated back.
+  const dm = opts.audio?.music && typeof opts.audio.music === 'object' ? opts.audio.music : {};
+  const typed = { 'music title': dm.title, 'music author': dm.author, 'music license link': dm.licenseUrl, 'music attribution': dm.attribution, 'music modifications': (dm.modifications ?? []).join(' '), 'source URL': sourceUrl, 'upstream commit': opts.upstreamCommit };
+  for (const [label, value] of Object.entries(typed)) {
+    if (typeof value === 'string' && secretInText(value)) {
+      problem('secret_in_copy', `The ${label} you passed contains something that looks like an API key or token.`, 'Pass the value again without it. Nothing was uploaded.');
+    }
+  }
   const draft = {
     facts: { schemaVersion: 'brag-facts-v1', facts },
     shareCopy: {
@@ -372,8 +412,9 @@ export function inspect(opts = {}) {
       },
     } : {}),
     provenance: {
-      generator: opts.generator ?? (existsSync(join(primary.dir, 'composition')) ? 'brag' : 'brag-slim'),
-      ...(opts.upstreamCommit ? { upstreamCommit: opts.upstreamCommit } : {}),
+      generator,
+      // The pinned brag commit is the default, so passing it explicitly is the same import (same key).
+      ...(upstreamCommit ? { upstreamCommit } : {}),
       ...(sourceUrl ? { sourceUrl } : {}),
       renderedAt: Math.max(...usable.map((f) => outputs[f].renderedAt)),
     },
