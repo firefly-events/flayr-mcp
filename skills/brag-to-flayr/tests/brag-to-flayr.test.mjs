@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { probeMp4 } from '../scripts/lib/mp4.mjs';
 import { inspect, isSecretPath, secretInText, planSections } from '../scripts/lib/inspect.mjs';
-import { validateImportBody, numbersIn } from '../scripts/lib/contract.mjs';
+import { validateImportBody, numbersIn, networkFormats } from '../scripts/lib/contract.mjs';
 import { BRAG_MUSIC, BRAG_MUSIC_CREDIT } from '../scripts/lib/inventory.mjs';
-import { buildBody, main, idempotencyKey, parseArgs } from '../scripts/brag-to-flayr.mjs';
+import { buildBody, main, idempotencyKey, loadState, parseArgs } from '../scripts/brag-to-flayr.mjs';
 import { mp4, project } from './fixtures.mjs';
 
 // A stand-in for a bundled track: real bundled MP3s are too big to vendor, so the test
@@ -19,6 +19,9 @@ BRAG_MUSIC.push({ ...BRAG_MUSIC[3], assetId: 'brag-music-test-vol-11', sha256: F
 const BUNDLED = { name: 'happy-beats-business-moves-vol-11-by-ende-dot-app.mp3', bytes: FAKE_MUSIC };
 const BRAND = 'brand_test_123';
 const SID = (n) => `kg2${String(n).padStart(29, '0')}`;
+const fileSha = (root, rel) => createHash('sha256').update(readFileSync(join(root, rel))).digest('hex');
+/** The --upload value the skill tells the agent to pass: path, storage id and the pre-upload hash. */
+const UP = (root, rel, n) => `${rel}=${SID(n)}@${fileSha(root, rel)}`;
 
 const quiet = (fn) => {
   const { log, error } = console;
@@ -146,7 +149,7 @@ test('body: needs uploads first, then passes the local contract with perNetwork 
   const args = ['--brand', BRAND, '--campaign-start', '2026-12-10', '--campaign-end', '2026-12-24', '--timezone', 'America/New_York', '--network', 'linkedin,tiktok'];
   const before = buildBody(parseArgs(args), root);
   assert.ok(before.problems.some((p) => p.code === 'not_uploaded'));
-  assert.equal(quiet(() => main(['remember', '--brand', BRAND, '--upload', `brag-output/brag.mp4=${SID(1)}`, '--upload', `brag-output-2026-12-01-120000/brag.mp4=${SID(2)}`], root)).code, 0);
+  assert.equal(quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 1), '--upload', UP(root, 'brag-output-2026-12-01-120000/brag.mp4', 2)], root)).code, 0);
   const r = buildBody(parseArgs(args), root);
   assert.deepEqual(r.issues, []);
   assert.deepEqual(r.problems, []);
@@ -164,7 +167,7 @@ test('body: needs uploads first, then passes the local contract with perNetwork 
 
 test('repeated invocation: same files give the same key and body; the recorded job is surfaced', () => {
   const root = project({ music: BUNDLED });
-  quiet(() => main(['remember', '--brand', BRAND, '--upload', `brag-output/brag.mp4=${SID(3)}`], root));
+  quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 3)], root));
   const a = buildBody(parseArgs(['--brand', BRAND]), root);
   const b = buildBody(parseArgs(['--brand', BRAND]), root);
   assert.equal(a.key, b.key);
@@ -180,7 +183,7 @@ test('body without a brand is refused (brand must come from brands_list)', () =>
   const root = project({ audio: false });
   const r = quiet(() => main(['body'], root));
   assert.equal(r.code, 2);
-  assert.match(r.out, /no_brand|not_uploaded/);
+  assert.match(r.out, /PROBLEM \[no_brand\]/);
 });
 
 test('validate rejects remote URLs, foreign fields and bad audio, and accepts the shipped example', () => {

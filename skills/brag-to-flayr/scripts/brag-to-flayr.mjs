@@ -8,7 +8,8 @@
 //   node brag-to-flayr.mjs body     --brand ID [--media format=storageId[:posterStorageId]]... [--campaign-start YYYY-MM-DD
 //                                   --campaign-end YYYY-MM-DD --timezone Area/City --network N...] [music flags] [--out FILE]
 //   node brag-to-flayr.mjs validate FILE
-//   node brag-to-flayr.mjs remember --brand ID (--upload PATH=storageId | --job KEY=jobId)
+//   node brag-to-flayr.mjs hash     FILE...
+//   node brag-to-flayr.mjs remember --brand ID (--upload PATH=storageId@sha256 | --job KEY=jobId)
 //   node brag-to-flayr.mjs state    --brand ID
 //
 // Music flags (only when the render's audio is not a bundled brag track):
@@ -19,9 +20,9 @@
 // Exit codes: 0 ok, 1 usage or I/O error, 2 problems found (printed with the fix).
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { inspect, isSecretPath, secretInText, sha256File } from './lib/inspect.mjs';
+import { inspect, isSecretPath, realTarget, secretInText, sha256File } from './lib/inspect.mjs';
 import { validateImportBody, IMPORT_SCHEMA, formatForNetwork } from './lib/contract.mjs';
 import { BRAG_UPSTREAM } from './lib/inventory.mjs';
 
@@ -50,9 +51,10 @@ export function parseArgs(argv) {
 export function declaredMusic(args, cwd) {
   if (args['no-music-declared']) return 'none';
   if (!args['music-file']) return undefined;
-  const file = resolve(cwd, String(args['music-file']));
-  if (isSecretPath(file)) throw new Error(`refusing to read ${args['music-file']}: it looks like a secret or credential file`);
-  if (!existsSync(file)) throw new Error(`music file not found: ${args['music-file']}`);
+  const given = resolve(cwd, String(args['music-file']));
+  if (isSecretPath(given)) throw new Error(`refusing to read ${args['music-file']}: it looks like a secret or credential file`);
+  if (!existsSync(given)) throw new Error(`music file not found: ${args['music-file']}`);
+  const file = realTarget(given);
   const license = String(args['music-license'] ?? '');
   const mods = args['music-modification'] ?? [];
   return {
@@ -82,28 +84,97 @@ function inspectFrom(args, cwd) {
   });
 }
 
-/** Same brand + same video files + same campaign = same key, so a retry replays the job. */
-export function idempotencyKey(brandId, outputs, campaign) {
-  const files = Object.entries(outputs).map(([f, o]) => `${f}:${o.sha256}`).sort();
-  const c = campaign ? [campaign.startDate, campaign.endDate, campaign.timezone, [...campaign.networks].sort().join('+')].join('|') : 'no-campaign';
-  return `brag-${createHash('sha256').update([brandId, ...files, c].join('\n')).digest('hex').slice(0, 40)}`;
+/** JSON with object keys sorted at every level, so equal values always serialize the same. */
+export function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).filter((k) => value[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Same brand + same files + same draft (facts, copy, story, audio, provenance) + same campaign
+ * = same key, so a retry replays the job. Corrected copy or facts give a new key, so Flayr does
+ * not answer idempotency_conflict for a legitimate re-import. The render time is left out: it is
+ * a file timestamp, not something the user changed.
+ */
+export function idempotencyKey(brandId, outputs, campaign, draft = {}) {
+  const files = Object.entries(outputs).map(([f, o]) => `${f}:${o.sha256}:${o.posterSha256 ?? ''}`).sort();
+  const { renderedAt, ...provenance } = draft.provenance ?? {};
+  const c = campaign ? { ...campaign, networks: [...campaign.networks].sort() } : null;
+  const inputs = canonicalJson({ brandId, files, campaign: c, facts: draft.facts ?? null, shareCopy: draft.shareCopy ?? null, story: draft.story ?? null, audioManifest: draft.audioManifest ?? null, provenance });
+  return `brag-${createHash('sha256').update(inputs).digest('hex').slice(0, 40)}`;
 }
 
 function statePath(cwd) {
   return join(cwd, STATE_DIR, 'state.json');
 }
 
+const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isStringMap = (v) => isMap(v) && Object.values(v).every((x) => typeof x === 'string');
+
+/** The state file, checked. A damaged file is left where it is and reported, never overwritten. */
 export function loadState(cwd) {
   const p = statePath(cwd);
   if (!existsSync(p)) return { version: 1, brands: {} };
-  return JSON.parse(readFileSync(p, 'utf8'));
+  const broken = (why) => new Error(`${STATE_DIR}/state.json is damaged (${why}). It was left untouched. Move it aside (mv ${STATE_DIR}/state.json ${STATE_DIR}/state.broken.json) and run again; re-check the flayr Library for imports it recorded before importing again.`);
+  let state;
+  try {
+    state = JSON.parse(readFileSync(p, 'utf8'));
+  } catch {
+    throw broken('not valid JSON');
+  }
+  if (!isMap(state)) throw broken('not an object');
+  if (state.version !== 1) throw broken(`unknown version ${JSON.stringify(state.version)}`);
+  if (!isMap(state.brands)) throw broken('no brands map');
+  for (const [brand, bs] of Object.entries(state.brands)) {
+    if (!isMap(bs) || !isStringMap(bs.uploads) || !isStringMap(bs.jobs)) throw broken(`brand ${brand} has no uploads/jobs maps`);
+  }
+  return state;
 }
 
+/** Write via a temp file and rename, so a crash never leaves half a state file. */
 export function saveState(cwd, state) {
   const p = statePath(cwd);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(join(cwd, STATE_DIR, '.gitignore'), '*\n');
-  writeFileSync(p, `${JSON.stringify(state, null, 2)}\n`);
+  const tmp = `${p}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(tmp, p);
+}
+
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_MS = 10_000;
+
+/** Run fn(state) under an exclusive lock so two `remember` calls never drop each other's ids. */
+export function updateState(cwd, fn) {
+  const lock = join(cwd, STATE_DIR, 'state.lock');
+  mkdirSync(dirname(lock), { recursive: true });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let fd;
+  for (;;) {
+    try {
+      fd = openSync(lock, 'wx');
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { unlinkSync(lock); continue; }
+      } catch { continue; }
+      if (Date.now() > deadline) throw new Error(`${STATE_DIR}/state.lock is held by another run; try again in a moment (delete it if no other brag-to-flayr is running)`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    const state = loadState(cwd);
+    const result = fn(state);
+    saveState(cwd, state);
+    return result;
+  } finally {
+    closeSync(fd);
+    try { unlinkSync(lock); } catch { /* already gone */ }
+  }
 }
 
 const brandState = (state, brandId) => (state.brands[brandId] ??= { uploads: {}, jobs: {} });
@@ -129,7 +200,7 @@ export function buildBody(args, cwd) {
     const mediaId = explicit[format]?.mediaId || bs.uploads[o.sha256];
     const posterMediaId = explicit[format]?.posterMediaId || (o.posterSha256 ? bs.uploads[o.posterSha256] : undefined);
     if (!mediaId) {
-      problems.push({ code: 'not_uploaded', message: `${o.video} (${format}) has not been uploaded yet.`, fix: `Upload it with content_media_upload, then run: remember --brand ${brandId || '<brandId>'} --upload ${o.video}=<storageId>` });
+      problems.push({ code: 'not_uploaded', message: `${o.video} (${format}) has not been uploaded yet.`, fix: `Upload it with content_media_upload, then run: remember --brand ${brandId || '<brandId>'} --upload ${o.video}=<storageId>@${o.sha256}` });
       continue;
     }
     media.push({ format, mediaId, ...(posterMediaId ? { posterMediaId } : {}) });
@@ -150,7 +221,8 @@ export function buildBody(args, cwd) {
     // Launch posts: Flayr appends the music credit to perNetwork copy, so send the copy without it.
     shareCopy.perNetwork = Object.fromEntries(campaign.networks.filter((n) => formatForNetwork(n, result.formats)).map((n) => [n, _bodyWithoutCredit]));
   }
-  const key = brandId ? idempotencyKey(brandId, result.outputs, campaign) : null;
+  const story = result.draft.story && Object.keys(result.draft.story).length ? result.draft.story : undefined;
+  const key = brandId ? idempotencyKey(brandId, result.outputs, campaign, { ...result.draft, shareCopy, story }) : null;
   const body = {
     schemaVersion: IMPORT_SCHEMA,
     idempotencyKey: key ?? '',
@@ -171,12 +243,25 @@ export function buildBody(args, cwd) {
   return { body, problems, issues, key, credit: result.credit, priorJob: prior ?? null };
 }
 
-function printProblems(problems, issues = []) {
-  for (const p of problems) console.log(`PROBLEM [${p.code}] ${p.message}\n  fix: ${p.fix}`);
-  for (const i of issues) console.log(`INVALID ${i.path || '(body)'}: ${i.message}`);
+function printProblems(problems, issues = [], log = console.log) {
+  for (const p of problems) log(`${p.nonblocking ? 'NOTE' : 'PROBLEM'} [${p.code}] ${p.message}\n  fix: ${p.fix}`);
+  for (const i of issues) log(`INVALID ${i.path || '(body)'}: ${i.message}`);
 }
 
-const blocking = (problems) => problems.filter((p) => p.code !== 'duplicate_format');
+const blocking = (problems) => problems.filter((p) => !p.nonblocking && p.code !== 'duplicate_format');
+
+const KEY_PATTERN = /^brag-[0-9a-f]{40}$/;
+const JOB_PATTERN = /^[A-Za-z0-9_-]{3,128}$/;
+const STORAGE_PATTERN = /^[a-z0-9]{16,64}$/;
+const SHA_PATTERN = /^[0-9a-f]{64}$/;
+
+/** A path the user gave, resolved through links and refused when it is (or leads to) a secret. */
+function userFile(cwd, given) {
+  const p = resolve(cwd, given);
+  if (isSecretPath(p)) throw new Error(`refusing ${given}: it looks like a secret or credential file`);
+  if (!existsSync(p)) throw new Error(`not found: ${given}`);
+  return realTarget(p);
+}
 
 export function main(argv, cwd = process.cwd()) {
   const args = parseArgs(argv);
@@ -200,7 +285,8 @@ export function main(argv, cwd = process.cwd()) {
   if (cmd === 'body') {
     const r = buildBody(args, cwd);
     if (r.priorJob) console.error(`NOTE: this exact import was already submitted as job ${r.priorJob}. Poll that job (content_job_get) instead of importing again.`);
-    printProblems(r.problems, r.issues);
+    // stdout carries only the body, so `body > import.json` is always valid JSON.
+    printProblems(r.problems, r.issues, console.error);
     if (!r.body || blocking(r.problems).length || r.issues.length) return 2;
     const text = `${JSON.stringify(r.body, null, 2)}\n`;
     if (args.out) {
@@ -214,32 +300,55 @@ export function main(argv, cwd = process.cwd()) {
   if (cmd === 'validate') {
     const file = args._[1];
     if (!file) { console.error('usage: validate FILE'); return 1; }
-    const body = JSON.parse(readFileSync(resolve(cwd, file), 'utf8'));
+    const body = JSON.parse(readFileSync(userFile(cwd, file), 'utf8'));
     const issues = validateImportBody(body);
     if (secretInText(JSON.stringify(body))) issues.push({ path: '', message: 'contains something that looks like an API key or token' });
     printProblems([], issues);
     if (!issues.length) console.log('OK: body passes the local brag-import-v1 checks (Flayr re-checks everything)');
     return issues.length ? 2 : 0;
   }
+  if (cmd === 'hash') {
+    const files = args._.slice(1);
+    if (!files.length) { console.error('usage: hash FILE...'); return 1; }
+    for (const f of files) console.log(`${sha256File(userFile(cwd, f))}  ${f}`);
+    return 0;
+  }
   if (cmd === 'remember') {
     const brandId = args.brand ? String(args.brand) : '';
     if (!brandId) { console.error('remember needs --brand'); return 1; }
-    const state = loadState(cwd);
-    const bs = brandState(state, brandId);
+    // Check everything first; rejected values are never echoed (they may be a pasted credential).
+    const uploads = [];
     for (const u of args.upload ?? []) {
       const i = u.lastIndexOf('=');
-      const file = resolve(cwd, u.slice(0, i));
-      const id = u.slice(i + 1);
-      if (i <= 0 || !/^[a-z0-9]{16,64}$/.test(id)) { console.error(`bad --upload ${u} (want PATH=storageId)`); return 1; }
-      if (isSecretPath(file)) { console.error(`refusing ${u.slice(0, i)}: it looks like a secret file`); return 1; }
-      bs.uploads[sha256File(file)] = id;
+      const [id, sha] = u.slice(i + 1).split('@');
+      if (i <= 0 || !STORAGE_PATTERN.test(id ?? '') || !SHA_PATTERN.test(sha ?? '') || secretInText(u)) {
+        console.error('bad --upload value (want PATH=storageId@sha256, with the sha256 that `inspect --json` or `hash` printed before the upload)');
+        return 1;
+      }
+      const path = u.slice(0, i);
+      const now = sha256File(userFile(cwd, path));
+      if (now !== sha) {
+        console.error(`${path} changed since it was hashed for upload (now ${now}). Run inspect again and upload the current file; the old upload was not recorded.`);
+        return 1;
+      }
+      uploads.push([sha, id]);
     }
+    const jobs = [];
     for (const j of args.job ?? []) {
       const i = j.indexOf('=');
-      if (i <= 0) { console.error(`bad --job ${j} (want KEY=jobId)`); return 1; }
-      bs.jobs[j.slice(0, i)] = j.slice(i + 1);
+      const key = j.slice(0, i);
+      const jobId = j.slice(i + 1);
+      if (i <= 0 || !KEY_PATTERN.test(key) || !JOB_PATTERN.test(jobId) || secretInText(j)) {
+        console.error('bad --job value (want KEY=jobId: the brag-… idempotencyKey from `body` and the jobId video_brag_import returned)');
+        return 1;
+      }
+      jobs.push([key, jobId]);
     }
-    saveState(cwd, state);
+    updateState(cwd, (state) => {
+      const bs = brandState(state, brandId);
+      for (const [sha, id] of uploads) bs.uploads[sha] = id;
+      for (const [key, jobId] of jobs) bs.jobs[key] = jobId;
+    });
     console.log(`saved ${STATE_DIR}/state.json`);
     return 0;
   }
@@ -248,7 +357,7 @@ export function main(argv, cwd = process.cwd()) {
     console.log(JSON.stringify(args.brand ? state.brands[String(args.brand)] ?? {} : state, null, 2));
     return 0;
   }
-  console.error('usage: brag-to-flayr.mjs inspect|body|validate|remember|state (see the header of this file)');
+  console.error('usage: brag-to-flayr.mjs inspect|body|validate|hash|remember|state (see the header of this file)');
   return 1;
 }
 

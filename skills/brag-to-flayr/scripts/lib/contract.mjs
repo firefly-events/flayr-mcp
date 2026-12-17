@@ -184,7 +184,7 @@ export function validateImportBody(raw) {
       if (networks.length === 0 || networks.length > 16) add('campaign.networks', 'needs 1 to 16 networks');
       for (const n of networks) {
         if (!networkFormats(n)) add('campaign.networks', `unknown network: ${String(n).slice(0, 40)}`);
-        else if (formats.length && !formatForNetwork(n, formats)) add('campaign.networks', `${n} needs a format that was not imported (${NETWORK_FORMATS[n].join(' or ')})`);
+        else if (formats.length && !formatForNetwork(n, formats)) add('campaign.networks', `${n} needs a format that was not imported (${networkFormats(n).join(' or ')})`);
       }
     }
   }
