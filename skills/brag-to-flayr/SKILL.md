@@ -20,7 +20,7 @@ All server logic (upload checks, license checks, the campaign builder) lives in 
 1. **Never invent an output.** If a video, a format, share copy or a music credit is missing, stop and give the user the exact fix the checker prints (for example `/brag --format vertical`). Never pass a placeholder or a remote URL as media.
 2. **Never send secrets.** Only `brag.mp4` and `brag.jpg` from brag output folders are uploaded. Never read, upload or paste `.env*`, keys, `secrets/`, `credentials/` or the API key itself. Never echo the API key into a command, log, file or reply. The checker refuses secret-looking paths and key-shaped text (`flayr_sk_…`, `sk-…`, `ghp_…`, `AKIA…`).
 3. **Keep every credit.** The music credit (title, author, license, link and changes such as trimmed / faded / mixed) goes into every Library caption and every campaign post. If the license of the audio is unknown, do not strip or shorten the credit to make it pass: offer the three options the checker gives (declare the license, swap to a bundled brag track, or re-render silent with `/brag --no-music`). See NOTICE.md for the brag license.
-4. **No duplicates.** Reuse remembered uploads and the same `idempotencyKey`. If the checker reports an earlier job for this exact import, poll that job; don't import again.
+4. **No duplicates.** Reuse remembered uploads and the same `idempotencyKey`. If the checker reports an earlier job for this exact import, poll that job; don't import again. This covers only uploads whose ids were remembered: if a run stopped between an upload and its `remember`, the checker cannot know about that upload, so check the brand's flayr media / Library for it before uploading the file again.
 5. **Never call** `video_brag_start` or `video_brag_retry` with a `quoteFingerprint` (they render and charge Embers), and never call any schedule, publish or approve tool. Retrying an *imported* job is free and needs no fingerprint.
 
 ## Supported local brag output
@@ -63,14 +63,14 @@ Importing is free: `video_brag_import` charges **0 Embers** and renders nothing 
 
 For each format the checker found (and its poster, if any):
 
-1. Take the file's sha256 **before** uploading: it is in `node "$S" inspect --json` (`outputs.<format>.sha256`, `posterSha256`), or run `node "$S" hash brag-output/brag.mp4`.
+1. Stage the file: `node "$S" stage brag-output/brag.mp4` copies it to `.brag-to-flayr/staged/<sha256>.mp4` and prints `<sha256>  <staged path>`. Upload that staged copy, not the render itself, so the bytes sent are exactly the bytes hashed even if brag rewrites the render meanwhile. The sha256 must equal `outputs.<format>.sha256` (or `posterSha256`) from `inspect --json`; if it differs, the render changed: run `inspect` again.
 2. `content_media_upload` (older: `upload_media`) with the brand and `contentType` `video/mp4` (`image/jpeg` for the poster) returns a single-use `uploadUrl`.
 3. Send the raw bytes, no auth header:
    ```bash
-   curl -sS -X POST -H "Content-Type: video/mp4" --data-binary @brag-output/brag.mp4 "$UPLOAD_URL"
+   curl -sS -X POST -H "Content-Type: video/mp4" --data-binary @.brag-to-flayr/staged/<sha256>.mp4 "$UPLOAD_URL"
    ```
    The JSON answer has `storageId`. Files over 60 MB use `content_media_upload_large_start` / `content_media_upload_large_finish`. A 413 means the account's storage is full.
-4. Remember it at once so a retry never uploads twice, with the hash from step 1:
+4. Remember it at once, under the render's path and with the hash from step 1, so a retry never uploads twice:
    ```bash
    node "$S" remember --brand <brandId> --upload brag-output/brag.mp4=<storageId>@<sha256>
    ```
@@ -83,12 +83,14 @@ Run `node "$S" state --brand <brandId>` first: files already remembered (same sh
 ```bash
 node "$S" body --brand <brandId> \
   [--campaign-start 2026-12-10 --campaign-end 2026-12-24 --timezone America/New_York --network linkedin --network instagram] \
-  --out .brag-to-flayr/import.json
+  --out auto
 ```
+
+`--out auto` writes `.brag-to-flayr/imports/<idempotencyKey>.json` and prints that path, so two runs in the same project never submit each other's body.
 
 This assembles the `brag-import-v1` body from the inspection and the remembered uploads, derives a stable `idempotencyKey` (brand + video and poster hashes + facts, share copy, story, audio manifest, provenance + campaign; corrected copy gives a new key, a retry of the same draft the same key), and runs the same checks flayr applies (fact grounding, caption length, banned phrases, network formats, audio licenses). Fix anything it prints. Campaign length is at most 90 days. If it prints `NOTE: this exact import was already submitted as job …`, skip to step 6 with that job.
 
-Call `video_brag_import` with the file's JSON as the body. Then remember the job:
+Call `video_brag_import` with the JSON of the file it printed as the body. Then remember the job under the key from that same file (its name and its `idempotencyKey`):
 
 ```bash
 node "$S" remember --brand <brandId> --job <idempotencyKey>=<jobId>
@@ -126,7 +128,7 @@ flayr re-checks every track against its own inventory and refuses (422) anything
 
 ## Files
 
-- `scripts/brag-to-flayr.mjs`: the CLI (`inspect`, `body`, `validate`, `hash`, `remember`, `state`).
+- `scripts/brag-to-flayr.mjs`: the CLI (`inspect`, `body`, `validate`, `hash`, `stage`, `remember`, `state`).
 - `scripts/lib/`: MP4 probe, flayr's audio inventory mirror, `brag-import-v1` checks.
 - `examples/import-body.example.json`: a complete body (fake ids, no keys). `examples/audio-manifest.*.json`: music and silent manifests.
 - `tests/`: `node --test skills/brag-to-flayr/tests/*.test.mjs`.

@@ -5,9 +5,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { probeMp4 } from '../scripts/lib/mp4.mjs';
-import { inspect, isSecretPath, secretInText, planSections } from '../scripts/lib/inspect.mjs';
+import { inspect, isSecretPath, secretInText, planSections, stableSnapshot, sha256File } from '../scripts/lib/inspect.mjs';
 import { validateImportBody, numbersIn, networkFormats } from '../scripts/lib/contract.mjs';
-import { BRAG_MUSIC, BRAG_MUSIC_CREDIT } from '../scripts/lib/inventory.mjs';
+import { BRAG_MUSIC, BRAG_MUSIC_CREDIT, BRAG_UPSTREAM } from '../scripts/lib/inventory.mjs';
 import { buildBody, main, idempotencyKey, loadState, parseArgs } from '../scripts/brag-to-flayr.mjs';
 import { mp4, project } from './fixtures.mjs';
 
@@ -411,4 +411,80 @@ test('CR: links to secrets or out of the render folder are refused', () => {
   rmSync(join(root, 'brag-output', 'brag.mp4'));
   symlinkSync(join(other, 'brag-output', 'brag.mp4'), join(root, 'brag-output', 'brag.mp4'));
   assert.throws(() => inspect({ cwd: root }), /outside its render folder/);
+});
+
+test('CR2: state writes refuse links: a linked .gitignore or state.json is never followed', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'brag-outside-'));
+  writeFileSync(join(outside, 'victim'), 'keep me\n');
+  for (const name of ['.gitignore', 'state.json']) {
+    const root = project({ music: BUNDLED });
+    mkdirSync(join(root, '.brag-to-flayr'));
+    symlinkSync(join(outside, 'victim'), join(root, '.brag-to-flayr', name));
+    const r = quiet(() => { try { return main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 1)], root); } catch (e) { console.error(e.message); return 1; } });
+    assert.notEqual(r.code, 0, name);
+    assert.match(r.out, /link/);
+    assert.equal(readFileSync(join(outside, 'victim'), 'utf8'), 'keep me\n', `${name} target untouched`);
+  }
+  const root = project({ music: BUNDLED });
+  symlinkSync(outside, join(root, '.brag-to-flayr'));
+  assert.throws(() => quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 1)], root)), /link/);
+  assert.equal(existsSync(join(outside, 'state.json')), false);
+});
+
+test('CR2: passing the pinned upstream commit gives the same key as leaving it out', () => {
+  const root = project({ music: BUNDLED });
+  quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 1)], root));
+  const a = buildBody(parseArgs(['--brand', BRAND]), root);
+  const b = buildBody(parseArgs(['--brand', BRAND, '--upstream-commit', BRAG_UPSTREAM.commit]), root);
+  assert.equal(a.key, b.key);
+  assert.equal(a.body.provenance.upstreamCommit, BRAG_UPSTREAM.commit);
+});
+
+test('CR2: a credential in music metadata, --source-url or --upstream-commit blocks and is never printed', () => {
+  const token = 'flayr_sk_live1234567890abcd';
+  for (const extra of [['--source-url', `https://x.test/?k=${token}`], ['--upstream-commit', token]]) {
+    const root = project({ music: BUNDLED });
+    for (const json of [[], ['--json']]) {
+      const r = quiet(() => main(['inspect', ...json, ...extra], root));
+      assert.equal(r.code, 2, extra[0]);
+      assert.match(r.out, /secret_in_copy|looks like an API key/, extra[0]);
+      assert.ok(!r.out.includes(token), `${extra[0]} not echoed`);
+    }
+  }
+  const root = project({ music: { name: 'mine.mp3', bytes: Buffer.from('my licensed song') } });
+  writeFileSync(join(root, 'mine.mp3'), 'my licensed song');
+  const r = quiet(() => main(['inspect', '--music-file', 'mine.mp3', '--music-license', 'CC-BY-4.0', '--music-author', token, '--music-license-url', 'https://creativecommons.org/licenses/by/4.0/'], root));
+  assert.equal(r.code, 2);
+  assert.match(r.out, /secret_in_copy/);
+  assert.ok(!r.out.includes(token));
+});
+
+test('CR2: probe and hash come from one stable version of the video', () => {
+  const root = project({ music: BUNDLED });
+  const video = join(root, 'brag-output', 'brag.mp4');
+  const snap = stableSnapshot(video, null);
+  assert.equal(snap.sha256, sha256File(video));
+  assert.equal(snap.probe.ok, true);
+  assert.equal(inspect({ cwd: root }).outputs.landscape.sha256, snap.sha256);
+});
+
+test('CR2: stage uploads a hashed copy; body --out auto writes one file per import key', () => {
+  const root = project({ music: BUNDLED });
+  const r = quiet(() => main(['stage', 'brag-output/brag.mp4'], root));
+  assert.equal(r.code, 0);
+  const [sha, staged] = r.out.trim().split(/\s+/);
+  assert.equal(sha, fileSha(root, 'brag-output/brag.mp4'));
+  assert.equal(fileSha(root, staged), sha);
+  // the rendered file changes after staging: the staged copy keeps the inspected bytes
+  writeFileSync(join(root, 'brag-output', 'brag.mp4'), mp4());
+  assert.equal(fileSha(root, staged), sha);
+  assert.equal(quiet(() => main(['stage', 'brag-output/brag.mp4'], root)).code, 0);
+
+  const root2 = project({ music: BUNDLED });
+  quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root2, 'brag-output/brag.mp4', 1)], root2));
+  const o = quiet(() => main(['body', '--brand', BRAND, '--out', 'auto'], root2));
+  assert.equal(o.code, 0, o.out);
+  const path = o.out.split('\n').find((l) => l.startsWith('.brag-to-flayr/imports/'));
+  const body = JSON.parse(readFileSync(join(root2, path), 'utf8'));
+  assert.equal(path, `.brag-to-flayr/imports/${body.idempotencyKey}.json`);
 });

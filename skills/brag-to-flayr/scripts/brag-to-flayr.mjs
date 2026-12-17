@@ -9,6 +9,7 @@
 //                                   --campaign-end YYYY-MM-DD --timezone Area/City --network N...] [music flags] [--out FILE]
 //   node brag-to-flayr.mjs validate FILE
 //   node brag-to-flayr.mjs hash     FILE...
+//   node brag-to-flayr.mjs stage    FILE...          copy into .brag-to-flayr/staged/<sha256>.<ext> for upload
 //   node brag-to-flayr.mjs remember --brand ID (--upload PATH=storageId@sha256 | --job KEY=jobId)
 //   node brag-to-flayr.mjs state    --brand ID
 //
@@ -20,7 +21,7 @@
 // Exit codes: 0 ok, 1 usage or I/O error, 2 problems found (printed with the fix).
 
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, constants as fsc, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { inspect, isSecretPath, realTarget, secretInText, sha256File } from './lib/inspect.mjs';
 import { validateImportBody, IMPORT_SCHEMA, formatForNetwork } from './lib/contract.mjs';
@@ -110,13 +111,41 @@ function statePath(cwd) {
   return join(cwd, STATE_DIR, 'state.json');
 }
 
+const lstatOrNull = (p) => { try { return lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+
+/**
+ * The state folder (or a folder inside it), created if missing. A link in its place is refused, so
+ * no write of ours can land in a file outside the project.
+ */
+export function stateDir(cwd, ...sub) {
+  let dir = cwd;
+  for (const part of [STATE_DIR, ...sub]) {
+    dir = join(dir, part);
+    const st = lstatOrNull(dir);
+    if (!st) mkdirSync(dir);
+    else if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`refusing to use ${dir}: it is a link or not a folder; remove it and run again`);
+  }
+  return dir;
+}
+
+/** Write `text` to `path` inside the state folder: new temp file (never follows a link), then rename. */
+function writeStateFile(path, text) {
+  const st = lstatOrNull(path);
+  if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error(`refusing to write ${path}: it is a link or not a file; remove it and run again`);
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 });
+  renameSync(tmp, path);
+}
+
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStringMap = (v) => isMap(v) && Object.values(v).every((x) => typeof x === 'string');
 
 /** The state file, checked. A damaged file is left where it is and reported, never overwritten. */
 export function loadState(cwd) {
   const p = statePath(cwd);
-  if (!existsSync(p)) return { version: 1, brands: {} };
+  const st = lstatOrNull(p);
+  if (!st) return { version: 1, brands: {} };
+  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`refusing to read ${STATE_DIR}/state.json: it is a link or not a file; move it aside and run again`);
   const broken = (why) => new Error(`${STATE_DIR}/state.json is damaged (${why}). It was left untouched. Move it aside (mv ${STATE_DIR}/state.json ${STATE_DIR}/state.broken.json) and run again; re-check the flayr Library for imports it recorded before importing again.`);
   let state;
   try {
@@ -135,12 +164,12 @@ export function loadState(cwd) {
 
 /** Write via a temp file and rename, so a crash never leaves half a state file. */
 export function saveState(cwd, state) {
-  const p = statePath(cwd);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(join(cwd, STATE_DIR, '.gitignore'), '*\n');
-  const tmp = `${p}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(tmp, p);
+  const dir = stateDir(cwd);
+  const ignore = join(dir, '.gitignore');
+  const ig = lstatOrNull(ignore);
+  if (ig && (ig.isSymbolicLink() || !ig.isFile())) throw new Error(`refusing to use ${ignore}: it is a link or not a file; remove it and run again`);
+  if (!ig) writeStateFile(ignore, '*\n');
+  writeStateFile(statePath(cwd), `${JSON.stringify(state, null, 2)}\n`);
 }
 
 const LOCK_STALE_MS = 30_000;
@@ -148,8 +177,7 @@ const LOCK_WAIT_MS = 10_000;
 
 /** Run fn(state) under an exclusive lock so two `remember` calls never drop each other's ids. */
 export function updateState(cwd, fn) {
-  const lock = join(cwd, STATE_DIR, 'state.lock');
-  mkdirSync(dirname(lock), { recursive: true });
+  const lock = join(stateDir(cwd), 'state.lock');
   const deadline = Date.now() + LOCK_WAIT_MS;
   let fd;
   for (;;) {
@@ -287,7 +315,13 @@ export function main(argv, cwd = process.cwd()) {
     printProblems(r.problems, r.issues, console.error);
     if (!r.body || blocking(r.problems).length || r.issues.length) return 2;
     const text = `${JSON.stringify(r.body, null, 2)}\n`;
-    if (args.out) {
+    if (args.out === 'auto') {
+      // One file per import, named after its key, so concurrent runs never submit each other's body.
+      const out = join(stateDir(cwd, 'imports'), `${r.key}.json`);
+      writeStateFile(out, text);
+      console.error(`wrote ${STATE_DIR}/imports/${r.key}.json (idempotencyKey ${r.key})`);
+      console.log(`${STATE_DIR}/imports/${r.key}.json`);
+    } else if (args.out) {
       const out = resolve(cwd, String(args.out));
       mkdirSync(dirname(out), { recursive: true });
       writeFileSync(out, text);
@@ -309,6 +343,24 @@ export function main(argv, cwd = process.cwd()) {
     const files = args._.slice(1);
     if (!files.length) { console.error('usage: hash FILE...'); return 1; }
     for (const f of files) console.log(`${sha256File(userFile(cwd, f))}  ${f}`);
+    return 0;
+  }
+  if (cmd === 'stage') {
+    // Copy each file into the state folder under its own hash and upload that copy: the bytes
+    // sent are then exactly the bytes hashed, even if the render is replaced meanwhile.
+    const files = args._.slice(1);
+    if (!files.length) { console.error('usage: stage FILE...'); return 1; }
+    const dir = stateDir(cwd, 'staged');
+    for (const f of files) {
+      const src = userFile(cwd, f);
+      const tmp = join(dir, `.${process.pid}.${Date.now()}.tmp`);
+      copyFileSync(src, tmp, fsc.COPYFILE_EXCL);
+      const sha = sha256File(tmp);
+      const ext = (f.match(/\.(mp4|jpe?g|png)$/i)?.[0] ?? '').toLowerCase();
+      const name = `${sha}${ext}`;
+      renameSync(tmp, join(dir, name));
+      console.log(`${sha}  ${STATE_DIR}/staged/${name}`);
+    }
     return 0;
   }
   if (cmd === 'remember') {
@@ -355,7 +407,7 @@ export function main(argv, cwd = process.cwd()) {
     console.log(JSON.stringify(args.brand ? state.brands[String(args.brand)] ?? {} : state, null, 2));
     return 0;
   }
-  console.error('usage: brag-to-flayr.mjs inspect|body|validate|hash|remember|state (see the header of this file)');
+  console.error('usage: brag-to-flayr.mjs inspect|body|validate|hash|stage|remember|state (see the header of this file)');
   return 1;
 }
 
