@@ -34,11 +34,12 @@ function trak(handler, codec, width = 0, height = 0, timescale = 1000, duration 
 }
 
 /** An MP4 with an H.264 (or other) video track, optional AAC audio, and a small mdat. */
-export function mp4({ width = 1920, height = 1080, durationMs = 20000, codec = 'avc1', audio = true, noMoov = false, salt = '', samples = 1 } = {}) {
+export function mp4({ width = 1920, height = 1080, durationMs = 20000, codec = 'avc1', audio = true, noMoov = false, salt = '', samples = 1, shortMvhd = false, offsetPastMdat = false } = {}) {
   const ftyp = box('ftyp', Buffer.from('isom'), u32(512), Buffer.from('isomavc1'));
   // The moov size doesn't depend on the offset value, so build it once to find where mdat starts.
-  const moovAt = (offset) => box('moov', mvhd(1000, durationMs), trak('vide', codec, width, height, 1000, durationMs, offset, samples), ...(audio ? [trak('soun', 'mp4a', 0, 0, 48000, durationMs * 48, offset, samples)] : []));
-  const moov = moovAt(ftyp.length + moovAt(0).length + 8);
+  const head = shortMvhd ? box('mvhd', u32(0, 0, 0)) : mvhd(1000, durationMs);
+  const moovAt = (offset) => box('moov', head, trak('vide', codec, width, height, 1000, durationMs, offset, samples), ...(audio ? [trak('soun', 'mp4a', 0, 0, 48000, durationMs * 48, offset, samples)] : []));
+  const moov = moovAt(ftyp.length + moovAt(0).length + 8 + (offsetPastMdat ? 4096 : 0));
   const mdat = box('mdat', Buffer.from(`media-${width}x${height}-${salt}`.padEnd(64, '.')));
   return Buffer.concat(noMoov ? [ftyp, mdat] : [ftyp, moov, mdat]);
 }

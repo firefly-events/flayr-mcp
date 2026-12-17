@@ -212,3 +212,203 @@ test('plan parser reads brag-plan.md sections', () => {
   assert.equal(s.__format, 'vertical');
   assert.equal(s['what is this app?'], 'A thing.');
 });
+
+// ---- CodeRabbit review findings on PR #2 (one regression test per finding) ----
+
+test('CR: a video with no samples, a truncated mvhd, or samples outside mdat is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'probe-'));
+  writeFileSync(join(dir, 'empty.mp4'), mp4({ samples: 0 }));
+  writeFileSync(join(dir, 'short.mp4'), mp4({ shortMvhd: true }));
+  writeFileSync(join(dir, 'outside.mp4'), mp4({ offsetPastMdat: true }));
+  assert.match(probeMp4(join(dir, 'empty.mp4')).error, /no samples/);
+  assert.match(probeMp4(join(dir, 'short.mp4')).error, /mvhd box is too short/);
+  assert.match(probeMp4(join(dir, 'outside.mp4')).error, /outside the media data/);
+});
+
+test('CR: network lookups use own keys only (no prototype names)', () => {
+  assert.equal(networkFormats('constructor'), null);
+  assert.equal(networkFormats('__proto__'), null);
+  assert.deepEqual(networkFormats('tiktok'), ['vertical']);
+  const root = project({ music: BUNDLED });
+  const r = inspect({ cwd: root, networks: ['constructor'] });
+  assert.ok(r.problems.some((p) => p.code === 'bad_network'));
+  const ex = JSON.parse(readFileSync(new URL('../examples/import-body.example.json', import.meta.url), 'utf8'));
+  ex.campaign = { ...(ex.campaign ?? { startDate: '2026-12-10', endDate: '2026-12-20', timezone: 'UTC' }), networks: ['constructor'] };
+  assert.ok(validateImportBody(ex).some((i) => i.path === 'campaign.networks'));
+});
+
+test('CR: malformed fact evidence is a validation issue, not a crash', () => {
+  const ex = JSON.parse(readFileSync(new URL('../examples/import-body.example.json', import.meta.url), 'utf8'));
+  for (const evidence of [null, 'x', [null], [{ excerpt: 'no source' }], [{ fileOrUrl: 'a', excerpt: 5 }]]) {
+    const bad = structuredClone(ex);
+    bad.facts.facts[0].evidence = evidence;
+    const issues = validateImportBody(bad);
+    assert.ok(issues.some((i) => i.path.startsWith('facts.facts[0].evidence')), JSON.stringify(evidence));
+  }
+});
+
+test('CR: copy holding a credential is never printed back', () => {
+  const key = 'flayr_sk_live1234567890abcd';
+  const root = project({ shareCopy: `Try it with ${key} today.` });
+  const r = inspect({ cwd: root });
+  assert.equal(r.draft, null);
+  assert.equal(r.credit, null);
+  assert.ok(r.problems.some((p) => p.code === 'secret_in_copy'));
+  for (const args of [['inspect'], ['inspect', '--json'], ['body', '--brand', BRAND]]) {
+    const out = quiet(() => main(args, root));
+    assert.equal(out.code, 2);
+    assert.ok(!out.out.includes(key), args.join(' '));
+  }
+});
+
+test('CR: body keeps stdout pure JSON; notes and problems go to stderr', () => {
+  const root = project({ formats: ['landscape', 'landscape'], music: BUNDLED });
+  quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 4)], root));
+  const { log, error } = console;
+  const write = process.stdout.write;
+  let stdout = '';
+  const stderr = [];
+  console.log = (...a) => { stdout += `${a.join(' ')}\n`; };
+  console.error = (...a) => stderr.push(a.join(' '));
+  process.stdout.write = (t) => { stdout += t; return true; };
+  let code;
+  try { code = main(['body', '--brand', BRAND], root); } finally { console.log = log; console.error = error; process.stdout.write = write; }
+  assert.equal(code, 0, stderr.join('\n'));
+  assert.equal(JSON.parse(stdout).brandId, BRAND);
+  assert.match(stderr.join('\n'), /duplicate_format/);
+});
+
+test('CR: validate refuses a secret path (and a link to one) before reading it', () => {
+  const root = project();
+  writeFileSync(join(root, '.env'), '{"FLAYR_API_KEY":"x"}');
+  symlinkSync(join(root, '.env'), join(root, 'body.json'));
+  assert.throws(() => main(['validate', '.env'], root), /secret/);
+  assert.throws(() => main(['validate', 'body.json'], root), /secret/);
+});
+
+test('CR: remember pins each upload to the hash taken before the upload', () => {
+  const root = project({ music: BUNDLED });
+  const before = UP(root, 'brag-output/brag.mp4', 5);
+  const sha = fileSha(root, 'brag-output/brag.mp4');
+  // no hash: refused
+  assert.equal(quiet(() => main(['remember', '--brand', BRAND, '--upload', `brag-output/brag.mp4=${SID(5)}`], root)).code, 1);
+  // the file changed after hashing (re-render): refused, nothing recorded
+  writeFileSync(join(root, 'brag-output', 'brag.mp4'), mp4({ salt: 'rerendered' }));
+  const changed = quiet(() => main(['remember', '--brand', BRAND, '--upload', before], root));
+  assert.equal(changed.code, 1);
+  assert.match(changed.out, /changed since it was hashed/);
+  assert.equal(loadState(root).brands[BRAND], undefined);
+  // the hash printed by `hash` matches the one inspect --json reports
+  const h = quiet(() => main(['hash', 'brag-output/brag.mp4'], root));
+  assert.equal(h.out.split(' ')[0], inspect({ cwd: root }).outputs.landscape.sha256);
+  assert.notEqual(h.out.split(' ')[0], sha);
+});
+
+test('CR: remember rejects bad keys, bad job ids and credential-shaped values without echoing them', () => {
+  const root = project();
+  const secret = 'flayr_sk_live1234567890abcd';
+  for (const job of [`not-a-key=job_1`, `brag-${'a'.repeat(40)}=${secret}`, `brag-${'a'.repeat(40)}=has space`, `brag-${'a'.repeat(40)}=`]) {
+    const r = quiet(() => main(['remember', '--brand', BRAND, '--job', job], root));
+    assert.equal(r.code, 1, job);
+    assert.ok(!r.out.includes(secret));
+  }
+  const up = quiet(() => main(['remember', '--brand', BRAND, '--upload', `brag-output/brag.mp4=${secret}`], root));
+  assert.equal(up.code, 1);
+  assert.ok(!up.out.includes(secret));
+  assert.equal(quiet(() => main(['remember', '--brand', BRAND, '--job', `brag-${'a'.repeat(40)}=job_abc123`], root)).code, 0);
+});
+
+test('CR: a damaged state file is reported and left untouched', () => {
+  const root = project();
+  const p = join(root, '.brag-to-flayr', 'state.json');
+  mkdirSync(join(root, '.brag-to-flayr'), { recursive: true });
+  for (const bad of ['{not json', '[]', '{"version":2,"brands":{}}', '{"version":1,"brands":{"b":{"uploads":[]}}}']) {
+    writeFileSync(p, bad);
+    assert.throws(() => loadState(root), /damaged.*Move it aside/s, bad);
+    assert.throws(() => main(['remember', '--brand', BRAND, '--job', `brag-${'a'.repeat(40)}=job_abc123`], root), /damaged/);
+    assert.equal(readFileSync(p, 'utf8'), bad);
+  }
+  rmSync(p);
+});
+
+test('CR: remember merges concurrent writers through the lock and leaves no temp files', async () => {
+  const root = project();
+  const { spawn } = await import('node:child_process');
+  const cli = new URL('../scripts/brag-to-flayr.mjs', import.meta.url).pathname;
+  const keys = Array.from({ length: 6 }, (_, i) => `brag-${String(i).repeat(40)}`);
+  await Promise.all(keys.map((k, i) => new Promise((ok, fail) => {
+    spawn(process.execPath, [cli, 'remember', '--brand', BRAND, '--job', `${k}=job_${i}abc`], { cwd: root, stdio: 'ignore' })
+      .on('exit', (c) => (c === 0 ? ok() : fail(new Error(`exit ${c}`))));
+  })));
+  assert.deepEqual(Object.keys(loadState(root).brands[BRAND].jobs).sort(), keys);
+  assert.ok(!existsSync(join(root, '.brag-to-flayr', 'state.lock')));
+});
+
+test('CR: corrected share copy or facts give a new idempotency key; render time does not', () => {
+  const root = project({ music: BUNDLED });
+  quiet(() => main(['remember', '--brand', BRAND, '--upload', UP(root, 'brag-output/brag.mp4', 6)], root));
+  const a = buildBody(parseArgs(['--brand', BRAND]), root);
+  writeFileSync(join(root, 'brag-output', 'share-copy.txt'), 'Horse Tinder matches horses within a 5 mile pasture radius. Find your herd.\n');
+  const b = buildBody(parseArgs(['--brand', BRAND]), root);
+  assert.notEqual(a.key, b.key);
+  const outputs = { landscape: { sha256: 'x' } };
+  const draft = { facts: { facts: [] }, provenance: { generator: 'brag', renderedAt: 1 } };
+  assert.equal(idempotencyKey(BRAND, outputs, undefined, draft), idempotencyKey(BRAND, outputs, undefined, { ...draft, provenance: { generator: 'brag', renderedAt: 2 } }));
+});
+
+test('CR: an unrelated broken folder does not block a covered selection; a --dir pick still does', () => {
+  const root = project({ formats: ['landscape', 'vertical'], music: BUNDLED });
+  mkdirSync(join(root, 'brag-output-2026-11-01-090000'));
+  const r = inspect({ cwd: root, formats: ['landscape'] });
+  assert.equal(r.ok, true, JSON.stringify(r.problems));
+  assert.ok(r.problems.find((p) => p.code === 'no_video').nonblocking);
+  assert.equal(inspect({ cwd: root }).ok, false, 'no selection: every problem counts');
+  assert.equal(inspect({ cwd: root, dirs: ['brag-output', 'brag-output-2026-11-01-090000'] }).ok, false);
+});
+
+test('CR: selected renders with different audio are blocked with a per-format import fix', () => {
+  const root = project({ formats: ['landscape', 'vertical'], music: BUNDLED });
+  writeFileSync(join(root, 'brag-output-2026-12-01-120000', 'brag.mp4'), mp4({ width: 1080, height: 1920, audio: false, salt: 'v' }));
+  const r = inspect({ cwd: root });
+  const p = r.problems.find((x) => x.code === 'audio_differs');
+  assert.ok(p, JSON.stringify(r.problems));
+  assert.match(p.fix, /--format vertical/);
+  assert.equal(r.ok, false);
+});
+
+test('CR: the unknown-track fix names --music-file with the track path', () => {
+  const root = project({ music: { name: 'my-song.mp3', bytes: Buffer.from('unknown song') } });
+  const p = inspect({ cwd: root }).problems.find((x) => x.code === 'music_credit_missing');
+  assert.match(p.fix, /--music-file brag-output\/composition\/assets\/music\/my-song\.mp3/);
+});
+
+test('CR: the credit used in the caption is the cited evidence, kept whole', () => {
+  const root = project({ music: BUNDLED });
+  const r = inspect({ cwd: root });
+  const excerpts = r.draft.facts.facts[0].evidence.map((e) => e.excerpt).join(' ');
+  assert.ok(r.credit.inCaption.split(/\s+/).every((w) => excerpts.includes(w)));
+  assert.ok(excerpts.includes('4.0'));
+  assert.ok(r.draft.facts.facts[0].evidence.length <= 4);
+});
+
+test('CR: paths outside the project keep their ../ instead of a bare file name', () => {
+  const root = project({ music: BUNDLED });
+  const sub = join(root, 'app');
+  mkdirSync(sub);
+  const r = inspect({ cwd: sub, dirs: ['../brag-output'] });
+  assert.equal(r.outputs.landscape.video, '../brag-output/brag.mp4');
+});
+
+test('CR: links to secrets or out of the render folder are refused', () => {
+  const root = project({ music: BUNDLED });
+  writeFileSync(join(root, '.env'), 'FLAYR_API_KEY=x');
+  rmSync(join(root, 'brag-output', 'share-copy.txt'));
+  symlinkSync(join(root, '.env'), join(root, 'brag-output', 'share-copy.txt'));
+  assert.throws(() => inspect({ cwd: root }), /secret/);
+  const other = project();
+  rmSync(join(root, 'brag-output', 'share-copy.txt'));
+  writeFileSync(join(root, 'brag-output', 'share-copy.txt'), 'Horse Tinder matches horses.\n');
+  rmSync(join(root, 'brag-output', 'brag.mp4'));
+  symlinkSync(join(other, 'brag-output', 'brag.mp4'), join(root, 'brag-output', 'brag.mp4'));
+  assert.throws(() => inspect({ cwd: root }), /outside its render folder/);
+});
