@@ -64,8 +64,13 @@ const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const numbersIn = (s) => s.match(/\d[\d,.]*/g)?.map((n) => n.replace(/[,.]$/, '').replace(/,/g, '')) ?? [];
 export const sentenceCount = (s) => s.split(/(?<=[.!?])\s+/).filter((x) => x.trim()).length;
 
+/** Formats a supported network accepts, or null. Only own string keys count, so "constructor" is not a network. */
+export function networkFormats(network) {
+  return typeof network === 'string' && Object.hasOwn(NETWORK_FORMATS, network) ? NETWORK_FORMATS[network] : null;
+}
+
 export function formatForNetwork(network, formats) {
-  return (NETWORK_FORMATS[network] ?? []).find((f) => formats.includes(f));
+  return (networkFormats(network) ?? []).find((f) => formats.includes(f));
 }
 
 function isValidTimezone(tz) {
@@ -98,7 +103,8 @@ export function groundedTextIssues(text, factIds, facts, path) {
   const issues = [];
   const byId = new Map(facts.map((f) => [f.id, f]));
   const cited = factIds.map((id) => byId.get(id)).filter(Boolean);
-  const pool = cited.flatMap((f) => numbersIn(f.text).concat((f.evidence ?? []).flatMap((e) => numbersIn(e.excerpt ?? ''))));
+  const excerpt = (e) => (isObj(e) && typeof e.excerpt === 'string' ? e.excerpt : '');
+  const pool = cited.flatMap((f) => numbersIn(f.text).concat((Array.isArray(f.evidence) ? f.evidence : []).flatMap((e) => numbersIn(excerpt(e)))));
   for (const n of numbersIn(text)) if (!pool.includes(n)) issues.push({ path, message: `number "${n}" is not in a cited fact (add it to a cited fact's text or evidence excerpt)` });
   const lower = text.toLowerCase();
   for (const p of BANNED_PHRASES) if (lower.includes(p)) issues.push({ path, message: `banned phrase "${p}"` });
@@ -177,7 +183,7 @@ export function validateImportBody(raw) {
       networks = Array.isArray(c.networks) ? [...new Set(c.networks)] : [];
       if (networks.length === 0 || networks.length > 16) add('campaign.networks', 'needs 1 to 16 networks');
       for (const n of networks) {
-        if (!NETWORK_FORMATS[n]) add('campaign.networks', `unknown network: ${String(n).slice(0, 40)}`);
+        if (!networkFormats(n)) add('campaign.networks', `unknown network: ${String(n).slice(0, 40)}`);
         else if (formats.length && !formatForNetwork(n, formats)) add('campaign.networks', `${n} needs a format that was not imported (${NETWORK_FORMATS[n].join(' or ')})`);
       }
     }
@@ -197,8 +203,18 @@ export function validateImportBody(raw) {
       if (typeof x.text !== 'string' || !x.text.trim()) return add(`${p}.text`, 'is required');
       if (x.text.trim().length > 280) return add(`${p}.text`, 'must be at most 280 characters');
       if (UNSAFE_TEXT_RE.test(x.text)) return add(`${p}.text`, 'contains control characters');
+      if (x.evidence !== undefined && !Array.isArray(x.evidence)) add(`${p}.evidence`, 'must be a list');
       if (Array.isArray(x.evidence) && x.evidence.length > 4) add(`${p}.evidence`, 'keeps only the first 4 entries');
-      facts.push({ id: x.id, kind: x.kind, text: x.text.trim(), evidence: Array.isArray(x.evidence) ? x.evidence.slice(0, 4) : [] });
+      // Only well-formed entries feed the grounding check; bad ones are reported at their own path.
+      const evidence = [];
+      (Array.isArray(x.evidence) ? x.evidence.slice(0, 4) : []).forEach((e, j) => {
+        const ep = `${p}.evidence[${j}]`;
+        if (!isObj(e)) return add(ep, 'must be an object');
+        if (typeof e.fileOrUrl !== 'string' || !e.fileOrUrl.trim()) return add(`${ep}.fileOrUrl`, 'is required');
+        if (e.excerpt !== undefined && typeof e.excerpt !== 'string') return add(`${ep}.excerpt`, 'must be text');
+        evidence.push({ fileOrUrl: e.fileOrUrl, ...(e.excerpt !== undefined ? { excerpt: e.excerpt } : {}) });
+      });
+      facts.push({ id: x.id, kind: x.kind, text: x.text.trim(), evidence });
     });
     if (new Set(facts.map((x) => x.id)).size !== facts.length) add('facts.facts', 'fact ids must be unique');
   }

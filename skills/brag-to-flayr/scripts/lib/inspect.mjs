@@ -5,11 +5,11 @@
 // missing comes back as a problem with the command that fixes it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, resolve, relative, sep } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve, relative, sep } from 'node:path';
 import { probeMp4 } from './mp4.mjs';
 import { BRAG_UPSTREAM, BRAG_MUSIC_CREDIT, CC0_URL, creditLines, musicBySha, sfxPack } from './inventory.mjs';
-import { FORMATS, FRAMES, NETWORK_FORMATS, formatForNetwork, formatOfFrame, numbersIn, sentenceCount, videoProblem, BANNED_PHRASES, audioTrackProblem } from './contract.mjs';
+import { FORMATS, FRAMES, NETWORK_FORMATS, networkFormats, formatForNetwork, formatOfFrame, numbersIn, sentenceCount, videoProblem, BANNED_PHRASES, audioTrackProblem } from './contract.mjs';
 
 /** Paths the skill refuses to read or upload, whatever the user asks. */
 const SECRET_PATH_RE = /(^|[\\/])(\.env(\.[^\\/]*)?|\.npmrc|\.netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)[^\\/]*|[^\\/]*\.(pem|key|p12|pfx)|secrets?|credentials?|service-account[^\\/]*\.json)([\\/]|$)/i;
@@ -36,10 +36,29 @@ export function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-function safeRead(path) {
+const inside = (root, p) => {
+  const r = relative(root, p);
+  return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+};
+
+/**
+ * The file the filesystem will really open for `path`, checked before anything reads it:
+ * no secret-looking name on either side of a link, and no link (of the file or of a folder
+ * on its way) that leads out of the render folder `root`.
+ */
+export function realTarget(path, root) {
   if (isSecretPath(path)) throw new Error(`refusing to read ${path}: it looks like a secret or credential file`);
-  return readFileSync(path, 'utf8');
+  const real = realpathSync(path);
+  if (isSecretPath(real)) throw new Error(`refusing to read ${path}: it links to a secret or credential file`);
+  if (root && !inside(realpathSync(root), real)) throw new Error(`refusing to read ${path}: it links to a file outside its render folder`);
+  return real;
 }
+
+function safeRead(path, root) {
+  return readFileSync(realTarget(path, root), 'utf8');
+}
+
+const safeSha = (path, root) => sha256File(realTarget(path, root));
 
 /** brag-output/ and brag-output-YYYY-MM-DD-HHmmss/ folders directly under `root`, newest first. */
 export function findOutputDirs(root) {
@@ -112,20 +131,24 @@ function collectAudio(dir) {
   const music = [];
   const sfx = [];
   const musicDir = join(dir, 'composition', 'assets', 'music');
-  if (existsSync(musicDir)) {
+  if (existsSync(musicDir) && realTarget(musicDir, dir)) {
     for (const f of readdirSync(musicDir)) {
       const p = join(musicDir, f);
-      if (statSync(p).isFile() && /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(f)) music.push({ path: p, file: f, sha256: sha256File(p) });
+      if (!/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(f)) continue;
+      const real = realTarget(p, dir);
+      if (statSync(real).isFile()) music.push({ path: p, file: f, sha256: sha256File(real) });
     }
   }
   const sfxDir = join(dir, 'composition', 'assets', 'sfx');
-  if (existsSync(sfxDir)) {
+  if (existsSync(sfxDir) && realTarget(sfxDir, dir)) {
     for (const folder of readdirSync(sfxDir)) {
       const fp = join(sfxDir, folder);
-      if (!statSync(fp).isDirectory()) continue;
+      if (!statSync(realTarget(fp, dir)).isDirectory()) continue;
       for (const f of readdirSync(fp)) {
         const p = join(fp, f);
-        if (statSync(p).isFile() && /\.(ogg|wav|mp3)$/i.test(f)) sfx.push({ path: p, folder, file: f, sha256: sha256File(p) });
+        if (!/\.(ogg|wav|mp3)$/i.test(f)) continue;
+        const real = realTarget(p, dir);
+        if (statSync(real).isFile()) sfx.push({ path: p, folder, file: f, sha256: sha256File(real) });
       }
     }
   }
@@ -140,7 +163,12 @@ function collectAudio(dir) {
 export function inspect(opts = {}) {
   const cwd = resolve(opts.cwd ?? process.cwd());
   const problems = [];
-  const problem = (code, message, fix) => problems.push({ code, message, fix });
+  const problem = (code, message, fix) => {
+    const p = { code, message, fix };
+    problems.push(p);
+    return p;
+  };
+  const folderProblems = [];
   const dirs = (opts.dirs?.length ? opts.dirs.map((d) => resolve(cwd, d)) : findOutputDirs(cwd));
   for (const d of dirs) {
     if (isSecretPath(d)) throw new Error(`refusing to inspect ${d}: it looks like a secret or credential path`);
@@ -157,34 +185,36 @@ export function inspect(opts = {}) {
   for (const dir of dirs) {
     const video = join(dir, 'brag.mp4');
     if (!existsSync(video)) {
-      problem('no_video', `${rel(cwd, dir)} has no brag.mp4.`, 'The render did not finish. Re-run /brag for that format, or delete the incomplete folder.');
+      folderProblems.push(problem('no_video', `${rel(cwd, dir)} has no brag.mp4.`, 'The render did not finish. Re-run /brag for that format, or delete the incomplete folder.'));
       continue;
     }
-    const probe = probeMp4(video);
+    const realVideo = realTarget(video, dir);
+    const probe = probeMp4(realVideo);
     const format = probe.ok && probe.video ? formatOfFrame(probe.video.width, probe.video.height) : null;
-    const planFormat = existsSync(join(dir, 'brag-plan.md')) ? planSections(safeRead(join(dir, 'brag-plan.md'))).__format : undefined;
+    const planFormat = existsSync(join(dir, 'brag-plan.md')) ? planSections(safeRead(join(dir, 'brag-plan.md'), dir)).__format : undefined;
     const declared = format ?? planFormat;
     const why = videoProblem(probe, declared ?? 'landscape');
     if (why || !format) {
-      problem('bad_video', `${rel(cwd, video)} ${why ?? 'does not have an exact brag frame size'}.`,
-        `Re-render it with brag at the exact size (1920x1080 landscape, 1080x1920 vertical or 1080x1080 square), H.264, 15-25 s: \`/brag --format ${declared ?? 'landscape'}\`.`);
+      folderProblems.push(problem('bad_video', `${rel(cwd, video)} ${why ?? 'does not have an exact brag frame size'}.`,
+        `Re-render it with brag at the exact size (1920x1080 landscape, 1080x1920 vertical or 1080x1080 square), H.264, 15-25 s: \`/brag --format ${declared ?? 'landscape'}\`.`));
       continue;
     }
     if (outputs[format]) {
-      problem('duplicate_format', `${rel(cwd, dir)} is an older ${format} render; using ${rel(cwd, outputs[format].dir)}.`, 'Pass --dir to choose a different folder for that format.');
+      problem('duplicate_format', `${rel(cwd, dir)} is an older ${format} render; using ${rel(cwd, outputs[format].dir)}.`, 'Pass --dir to choose a different folder for that format.').nonblocking = true;
       continue;
     }
     const poster = join(dir, 'brag.jpg');
+    const realPoster = existsSync(poster) ? realTarget(poster, dir) : null;
     outputs[format] = {
       dir,
       video,
-      sha256: sha256File(video),
-      sizeBytes: statSync(video).size,
+      sha256: sha256File(realVideo),
+      sizeBytes: statSync(realVideo).size,
       durationMs: probe.durationMs,
       hasAudio: probe.hasAudio,
-      poster: existsSync(poster) ? poster : null,
-      posterSha256: existsSync(poster) ? sha256File(poster) : null,
-      renderedAt: Math.round(statSync(video).mtimeMs),
+      poster: realPoster ? poster : null,
+      posterSha256: realPoster ? sha256File(realPoster) : null,
+      renderedAt: Math.round(statSync(realVideo).mtimeMs),
     };
   }
 
@@ -201,11 +231,20 @@ export function inspect(opts = {}) {
   }
   const networks = [...new Set(opts.networks ?? [])];
   for (const n of networks) {
-    if (!NETWORK_FORMATS[n]) problem('bad_network', `Unknown network "${n}".`, `Use one of: ${Object.keys(NETWORK_FORMATS).join(', ')}.`);
+    const accepted = networkFormats(n);
+    if (!accepted) problem('bad_network', `Unknown network "${n}".`, `Use one of: ${Object.keys(NETWORK_FORMATS).join(', ')}.`);
     else if (!formatForNetwork(n, requested.filter((f) => outputs[f]))) {
-      problem('missing_format', `${n} needs a ${NETWORK_FORMATS[n].join(' or ')} video and none was found.`,
-        `Run \`/brag --format ${NETWORK_FORMATS[n][0]}\` in the project, then run /brag-to-flayr again. Or leave ${n} out of the campaign.`);
+      problem('missing_format', `${n} needs a ${accepted.join(' or ')} video and none was found.`,
+        `Run \`/brag --format ${accepted[0]}\` in the project, then run /brag-to-flayr again. Or leave ${n} out of the campaign.`);
     }
+  }
+  // An unfinished or bad folder found by auto-discovery doesn't block a selection it isn't part of:
+  // when the user asked for formats or networks and every one of them is covered, it is only a note.
+  // Folders picked with --dir always block.
+  const selected = Boolean(opts.formats?.length || opts.networks?.length);
+  const covered = !problems.some((p) => ['missing_format', 'bad_format', 'bad_network'].includes(p.code));
+  if (!opts.dirs?.length && selected && covered && requested.length) {
+    for (const p of folderProblems) p.nonblocking = true;
   }
   const usable = requested.filter((f) => outputs[f]);
   if (usable.length === 0) return { ok: false, outputs, problems, draft: null };
@@ -214,9 +253,9 @@ export function inspect(opts = {}) {
   const primary = outputs[usable[0]];
   const planPath = join(primary.dir, 'brag-plan.md');
   const copyPath = join(primary.dir, 'share-copy.txt');
-  const plan = existsSync(planPath) ? planSections(safeRead(planPath)) : {};
+  const plan = existsSync(planPath) ? planSections(safeRead(planPath, primary.dir)) : {};
   if (!existsSync(planPath)) problem('no_plan', `${rel(cwd, planPath)} is missing.`, 'Facts come from brag-plan.md. Re-run /brag, or write the facts by hand into the draft before importing.');
-  let shareCopy = existsSync(copyPath) ? safeRead(copyPath).trim() : '';
+  let shareCopy = existsSync(copyPath) ? safeRead(copyPath, primary.dir).trim() : '';
   if (!shareCopy && plan['share copy']) shareCopy = plan['share copy'].trim();
   if (!shareCopy) problem('no_share_copy', `${rel(cwd, copyPath)} is missing or empty.`, 'Write 1-2 sentences of share copy into share-copy.txt (brag writes it in its deliver step), then run again.');
   for (const [label, text] of [['share-copy.txt', shareCopy], ['brag-plan.md', JSON.stringify(plan)]]) {
@@ -225,8 +264,20 @@ export function inspect(opts = {}) {
   const planRel = rel(cwd, planPath);
   const facts = draftFacts(plan, planRel, shareCopy);
 
-  // Audio: what the render used, matched against Flayr's license inventory.
-  const audio = collectAudio(primary.dir);
+  // Audio: what each selected render used, matched against Flayr's license inventory.
+  // One import carries one audio manifest, so every selected render must have used the same audio.
+  const audioOf = Object.fromEntries(usable.map((f) => [f, collectAudio(outputs[f].dir)]));
+  const audioSignature = (f) => JSON.stringify({
+    hasAudio: outputs[f].hasAudio,
+    music: audioOf[f].music.map((m) => m.sha256).sort(),
+    sfx: audioOf[f].sfx.map((x) => `${x.folder}/${x.file}:${x.sha256}`).sort(),
+  });
+  const differing = usable.filter((f) => audioSignature(f) !== audioSignature(usable[0]));
+  if (differing.length) {
+    problem('audio_differs', `The ${usable[0]} render and the ${differing.join(' and ')} render${differing.length > 1 ? 's' : ''} used different audio; one import can credit only one audio set.`,
+      `Import them one at a time (\`inspect --format ${usable[0]}\`, then \`--format ${differing[0]}\`), or re-render so every format uses the same track (\`/brag --format ${differing[0]}\`).`);
+  }
+  const audio = audioOf[usable[0]];
   const tracks = [];
   const anyAudio = usable.some((f) => outputs[f].hasAudio);
   const declared = opts.audio?.music;
@@ -261,7 +312,7 @@ export function inspect(opts = {}) {
       };
     } else {
       problem('music_credit_missing', `Music file ${m.file} is not a bundled brag track, and its license is unknown.`,
-        'Flayr will not import unknown music and the skill will not strip its credit. Either declare it (`--music-title`, `--music-author`, `--music-license CC-BY-4.0 --music-license-url <url>`, or `--music-license user-provided` for audio you own or made), or re-render with a bundled track or silent (`/brag --no-music`).');
+        `Flayr will not import unknown music and the skill will not strip its credit. Either declare it (\`--music-file ${rel(cwd, m.path)} --music-title <title> --music-author <author> --music-license CC-BY-4.0 --music-license-url <url>\`, or \`--music-file ${rel(cwd, m.path)} --music-license user-provided\` for audio you own or made), or re-render with a bundled track or silent (\`/brag --no-music\`).`);
     }
   } else if (anyAudio && audio.sfx.length === 0) {
     problem('music_credit_missing', 'The video has an audio track but the render folder has no record of which audio it used.',
@@ -285,17 +336,14 @@ export function inspect(opts = {}) {
     const withFull = `${body}\n\n${lines.full}`;
     caption = withFull.length <= 500 && sentenceCount(withFull) <= 3 ? withFull : `${body}\n\n${lines.line}`;
     credit = { required: BRAG_MUSIC_CREDIT, full: lines.full, inCaption: caption.slice(body.length).trim() };
-    // The credit's numbers ("4.0") must be grounded in a cited fact for Flayr's caption check.
-    const anchor = facts[0];
-    if (anchor) {
-      anchor.evidence = [...(anchor.evidence ?? []).slice(0, 3), { fileOrUrl: musicTrack.licenseUrl, excerpt: lines.full.slice(0, 300) }];
-    }
+    citeCredit(facts, musicTrack.licenseUrl, credit.inCaption);
     if (caption.length > 500 || sentenceCount(caption) > 3) {
       problem('caption_too_long', 'The share copy plus the required music credit is over 3 sentences or 500 characters.', 'Shorten share-copy.txt to 1-2 sentences; the credit line is never cut.');
     }
   } else if (musicTrack && musicTrack.license !== 'CC-BY-4.0' && musicTrack.attribution) {
     credit = { required: null, full: musicTrack.attribution, inCaption: musicTrack.attribution };
     caption = `${shareCopy.trim()}\n\n${musicTrack.attribution}`;
+    citeCredit(facts, musicTrack.licenseUrl || rel(cwd, primary.dir), credit.inCaption);
   }
   for (const n of numbersIn(shareCopy)) {
     if (!facts.some((f) => numbersIn(f.text).includes(n) || (f.evidence ?? []).some((e) => numbersIn(e.excerpt ?? '').includes(n)))) {
@@ -331,19 +379,40 @@ export function inspect(opts = {}) {
     },
     audioManifest,
   };
-  const blocking = problems.filter((p) => !['duplicate_format'].includes(p.code));
+  // Copy that holds a credential is never handed back: no caption, facts or credit to print.
+  const leaked = problems.some((p) => p.code === 'secret_in_copy');
   return {
-    ok: blocking.length === 0,
+    ok: !problems.some((p) => !p.nonblocking),
     formats: usable,
     outputs: Object.fromEntries(usable.map((f) => [f, { ...outputs[f], dir: rel(cwd, outputs[f].dir), video: rel(cwd, outputs[f].video), poster: outputs[f].poster && rel(cwd, outputs[f].poster) }])),
     problems,
-    credit,
+    credit: leaked ? null : credit,
     upstream: BRAG_UPSTREAM,
-    draft,
+    draft: leaked ? null : draft,
   };
 }
 
+/**
+ * The credit's numbers ("4.0", "Vol. 11") must be grounded in a cited fact for Flayr's caption
+ * check, so the first fact cites the exact credit the caption carries, split at word boundaries
+ * into excerpts of at most 300 characters so no clipping drops a number or the license.
+ */
+function citeCredit(facts, source, text) {
+  const anchor = facts[0];
+  if (!anchor || !text) return;
+  const chunks = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const last = chunks.length - 1;
+    if (last >= 0 && chunks[last].length + 1 + word.length <= 300) chunks[last] += ` ${word}`;
+    else chunks.push(word.slice(0, 300));
+  }
+  const keep = Math.max(1, 4 - chunks.length);
+  anchor.evidence = [...(anchor.evidence ?? []).slice(0, keep), ...chunks.slice(0, 4 - keep).map((excerpt) => ({ fileOrUrl: source, excerpt }))];
+}
+
+/** Path to open the file from `cwd`: relative (with ../ when outside), absolute when on another root. */
 function rel(cwd, p) {
   const r = relative(cwd, p);
-  return r && !r.startsWith('..') ? r.split(sep).join('/') : basename(p);
+  if (!r) return '.';
+  return isAbsolute(r) ? p : r.split(sep).join('/');
 }
